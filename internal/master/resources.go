@@ -8,6 +8,7 @@ import (
 
 	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/manifest"
+	"github.com/savana-id/kontiner/internal/quantity"
 )
 
 // Read-only listings behind `kt get KIND`. Each reads every kind of
@@ -22,6 +23,21 @@ type WorkloadSummary struct {
 	Instances int    `json:"instances"`
 	Ready     int    `json:"ready"`
 	Revision  int64  `json:"revision"`
+	// Requests and Limits are per replica; 0 is no limit.
+	Requests cluster.Resources `json:"requests"`
+	Limits   cluster.Resources `json:"limits"`
+}
+
+// amounts returns requests or limits as numbers, 0 for one that is not set.
+// Quantities were validated when the revision was recorded.
+func amounts(l manifest.ResourceList) (r cluster.Resources) {
+	if l.CPU != "" {
+		r.CPUMillis, _ = quantity.ParseCPUMillis(l.CPU)
+	}
+	if l.Memory != "" {
+		r.MemBytes, _ = quantity.ParseMemoryBytes(l.Memory)
+	}
+	return r
 }
 
 type ExternalSecretSummary struct {
@@ -109,6 +125,8 @@ type InstanceSummary struct {
 	Stopping  bool      `json:"stopping,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	IP        string    `json:"ip,omitempty"` // internal address, once reported
+	// Usage is nil before the worker's first report.
+	Usage *InstanceUsage `json:"usage,omitempty"`
 }
 
 // OperationSummary is one operation, newest first in lists.
@@ -173,7 +191,8 @@ func (m *Master) ListWorkloads() ([]WorkloadSummary, error) {
 	out := []WorkloadSummary{}
 	for _, rec := range s.boxes {
 		for _, w := range rec.Bundle.Workloads {
-			ws := WorkloadSummary{Box: rec.Name, Name: w.Name, Image: w.Spec.Image, Replicas: w.Spec.Replicas, Revision: rec.Revision}
+			ws := WorkloadSummary{Box: rec.Name, Name: w.Name, Image: w.Spec.Image, Replicas: w.Spec.Replicas, Revision: rec.Revision,
+				Requests: amounts(w.Spec.Resources.Requests), Limits: amounts(w.Spec.Resources.Limits)}
 			for _, a := range s.all {
 				if a.Box == rec.Name && a.Workload == w.Name && !a.Stop {
 					ws.Instances++
@@ -311,9 +330,10 @@ func (m *Master) ListInstances() ([]InstanceSummary, error) {
 		return nil, err
 	}
 	out := make([]InstanceSummary, 0, len(s.all))
+	now := time.Now()
 	for _, a := range s.all {
 		is := InstanceSummary{ID: a.InstanceID, Box: a.Box, Workload: a.Workload, Revision: a.RevisionNum, Node: a.Node,
-			Phase: "Assigned", Ready: ready(a, s.nodes), Stopping: a.Stop && !a.Keep, CreatedAt: a.CreatedAt}
+			Phase: "Assigned", Ready: ready(a, s.nodes), Stopping: a.Stop && !a.Keep, CreatedAt: a.CreatedAt, Usage: usage(a, s.nodes, now)}
 		if st := trusted(a, s.nodes); st != nil {
 			is.Phase, _ = shownPhase(a, st, finished)
 			is.IP = st.IP
