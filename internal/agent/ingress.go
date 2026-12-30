@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/savana-id/kontiner/internal/api"
@@ -24,11 +25,12 @@ import (
 type IngressAcker struct {
 	// Get fetches a URL on the instance network (default: HTTP over the
 	// marked dialer that may reach instances from the host).
-	Get func(ctx context.Context, url string) ([]byte, error)
+	Get func(ctx context.Context, addr string) ([]byte, error)
 	// Ack reports the loaded generation (default: the master API).
-	Ack func(ctx context.Context, generation uint64) error
+	Ack func(ctx context.Context, instance string, generation uint64) error
 
-	acked uint64
+	acked    uint64
+	instance string // the one that acked is of
 }
 
 // Check acknowledges the generation the local Traefik has loaded, if it
@@ -62,13 +64,13 @@ func (a *IngressAcker) Check(ctx context.Context, items []master.Assignment, loc
 		if err != nil {
 			return fmt.Errorf("ingress: %w", err)
 		}
-		if gen <= a.acked {
+		if a.instance == as.InstanceID && gen <= a.acked {
 			return nil
 		}
-		if err := a.Ack(ctx, gen); err != nil {
+		if err := a.Ack(ctx, as.InstanceID, gen); err != nil {
 			return fmt.Errorf("ingress: acknowledge generation %d: %w", gen, err)
 		}
-		a.acked = gen
+		a.acked, a.instance = gen, as.InstanceID
 		return nil
 	}
 	return nil
@@ -79,10 +81,10 @@ func NewIngressAcker(m *Master) *IngressAcker {
 	return &IngressAcker{Get: markedGet, Ack: m.AckIngress}
 }
 
-// AckIngress reports the generation the ingress controller loaded.
-func (m *Master) AckIngress(ctx context.Context, generation uint64) error {
+// AckIngress reports the generation an ingress controller instance loaded.
+func (m *Master) AckIngress(ctx context.Context, instance string, generation uint64) error {
 	b, _ := json.Marshal(api.IngressAck{Generation: generation})
-	return call(ctx, m.HTTP, http.MethodPost, m.Server+"/api/v1/ingress/ack", b, nil)
+	return call(ctx, m.HTTP, http.MethodPost, m.Server+"/api/v1/ingress/ack?instance="+url.QueryEscape(instance), b, nil)
 }
 
 var errNotLoaded = errors.New("not loaded")
@@ -95,8 +97,8 @@ var markedClient = &http.Client{
 	CheckRedirect: noRedirect,
 }
 
-func markedGet(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func markedGet(ctx context.Context, addr string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +115,7 @@ func markedGet(ctx context.Context, url string) ([]byte, error) {
 		return nil, errNotLoaded
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, res.Status)
+		return nil, fmt.Errorf("%s: %s", addr, res.Status)
 	}
 	return body, nil
 }

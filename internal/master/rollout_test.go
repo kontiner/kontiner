@@ -141,7 +141,7 @@ func (l *lab) workers() {
 		if err != nil {
 			l.t.Fatal(err)
 		}
-		if _, err := l.m.AckIngress(c.Generation); err != nil {
+		if _, err := l.m.AckIngress("a", "", c.Generation); err != nil {
 			l.t.Fatal(err)
 		}
 	}
@@ -602,7 +602,7 @@ func TestIngressReadinessNeedsAcknowledgement(t *testing.T) {
 		!strings.HasSuffix(c.Routes[0].Backends[0].Address, ":8080") {
 		t.Errorf("routes = %+v", c.Routes)
 	}
-	if _, err := l.m.AckIngress(c.Generation + 5); !errors.Is(err, ErrFutureGeneration) {
+	if _, err := l.m.AckIngress("a", "", c.Generation+5); !errors.Is(err, ErrFutureGeneration) {
 		t.Errorf("future ack: %v", err)
 	}
 	l.ingress = true

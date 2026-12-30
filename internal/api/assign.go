@@ -208,12 +208,14 @@ type IngressAck struct {
 	Generation uint64 `json:"generation"`
 }
 
-func (s *Server) ingressAck(w http.ResponseWriter, r *http.Request) {
+// The instance is in the query, because an earlier master refuses a field that
+// it does not know.
+func (s *Server) ingressAck(w http.ResponseWriter, r *http.Request, id Identity) {
 	var req IngressAck
 	if !decode(w, r, &req) {
 		return
 	}
-	acked, err := s.M.AckIngress(req.Generation)
+	acked, err := s.M.AckIngress(id.Name, r.URL.Query().Get("instance"), req.Generation)
 	if errors.Is(err, master.ErrFutureGeneration) {
 		writeErr(w, http.StatusConflict, CodeConflict, err.Error())
 		return

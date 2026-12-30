@@ -22,7 +22,7 @@ func TestIngressAcker(t *testing.T) {
 			}
 			return []byte(gen), nil
 		},
-		Ack: func(_ context.Context, g uint64) error { acked = append(acked, g); return nil },
+		Ack: func(_ context.Context, _ string, g uint64) error { acked = append(acked, g); return nil },
 	}
 	items := []master.Assignment{
 		{Assignment: cluster.Assignment{InstanceID: "shop-1"}, Box: "shop", Workload: "web"},
@@ -53,11 +53,11 @@ func TestIngressAcker(t *testing.T) {
 	}
 	// A failed ack is retried next round.
 	gen = `{"headers":{"customRequestHeaders":{"X-Kontiner-Generation":"5"}}}`
-	a.Ack = func(context.Context, uint64) error { return errors.New("master down") }
+	a.Ack = func(context.Context, string, uint64) error { return errors.New("master down") }
 	if err := a.Check(ctx, items, ready); err == nil {
 		t.Error("ack failure not reported")
 	}
-	a.Ack = func(_ context.Context, g uint64) error { acked = append(acked, g); return nil }
+	a.Ack = func(_ context.Context, _ string, g uint64) error { acked = append(acked, g); return nil }
 	_ = a.Check(ctx, items, ready)
 	if acked[len(acked)-1] != 5 {
 		t.Errorf("acked %v", acked)
@@ -70,7 +70,7 @@ func TestIngressAckerAckContextLive(t *testing.T) {
 		Get: func(context.Context, string) ([]byte, error) {
 			return []byte(`{"headers":{"customRequestHeaders":{"X-Kontiner-Generation":"7"}}}`), nil
 		},
-		Ack: func(ctx context.Context, _ uint64) error { return ctx.Err() },
+		Ack: func(ctx context.Context, _ string, _ uint64) error { return ctx.Err() },
 	}
 	items := []master.Assignment{{Assignment: cluster.Assignment{InstanceID: "tr-1"}, Box: master.IngressBox, Workload: master.IngressWorkload}}
 	if err := a.Check(context.Background(), items, []ExecStatus{{InstanceID: "tr-1", Ready: true, IP: "10.88.1.5"}}); err != nil {

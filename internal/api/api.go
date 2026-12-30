@@ -210,7 +210,7 @@ func (s *Server) routes() (*router, error) {
 	mux.HandleFunc("POST /api/v1/boxes/{name}/workloads/{workload}/restart", s.requireID(s.restartWorkload, ca.RoleOperator, ca.RoleDeployer))
 	mux.HandleFunc("DELETE /api/v1/instances/{id}", s.requireID(s.replaceInstance, ca.RoleOperator, ca.RoleDeployer))
 	mux.HandleFunc("GET /api/v1/ingress/config", s.require(s.ingressConfig, ca.RoleWorker))
-	mux.HandleFunc("POST /api/v1/ingress/ack", s.require(s.ingressAck, ca.RoleWorker))
+	mux.HandleFunc("POST /api/v1/ingress/ack", s.requireID(s.ingressAck, ca.RoleWorker))
 	mux.HandleFunc("GET /api/v1/ingress/traefik", s.require(s.traefikConfig, ca.RoleIngress, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/ingress/credentials", s.require(s.ingressCredentials, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/portal/identity", s.require(s.portalIdentity, ca.RoleOperator))

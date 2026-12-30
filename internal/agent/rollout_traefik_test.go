@@ -263,7 +263,7 @@ func (l *routedLab) follow(ctx context.Context) {
 			l.mu.Unlock()
 		}
 		if last != acked && time.Now().After(next) {
-			if _, err := l.m.AckIngress(last); err == nil {
+			if _, err := l.m.AckIngress("a", "", last); err == nil {
 				acked = last
 			}
 			next = time.Now().Add(2 * time.Second)

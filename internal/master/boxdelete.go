@@ -215,7 +215,7 @@ func (m *Master) reconcileDelete(op operation.Operation) error {
 				return err
 			}
 		}
-		ack, _, err := m.ingressAck()
+		ack, err := m.ingressAck()
 		if err != nil {
 			return err
 		}
