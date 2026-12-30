@@ -12,13 +12,14 @@ What comes next, in order of priority. It is a direction, not a promise, and has
 ## Next
 
 - [Limits per Box](PLAN.md#resource-limits-per-box) on CPU, memory, and storage, with a size for each volume
-- Replace workloads without volumes when a node dies. Workloads with volumes are never moved without proof that the old writer stopped
+- [When a node is lost](PLAN.md#when-a-node-is-lost): replace workloads without volumes, then a standby copy for volumes with automatic failover. A volume never gets a second writer
 - Finish CPU autoscaling for stateless workloads
 
 ## Later
 
 - [Multi-tenancy](PLAN.md#multi-tenancy): tenants that own several Boxes, with their own access scope, quotas, and network rules
 - Resize recommendations for workloads
+- Volumes that are copied synchronously, as a separate component based on DRBD
 
 ## Not planned
 

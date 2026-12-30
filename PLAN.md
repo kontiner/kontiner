@@ -93,7 +93,58 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 - A build runs code from the repository. Builds for customers who do not trust each other need the isolation above.
 - Kontiner has no automatic public certificates (ACME, such as Let's Encrypt) yet, which such a project needs.
 
+## When a node is lost
+
+**Status: designed, not built.**
+
+Today the master stops sending traffic to a node after 30 seconds without a report. It replaces nothing until an operator runs `kt node fence`, and a workload with volumes also waits for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
+
+### Workloads without volumes
+
+The master replaces them by itself. Two copies for a while do no harm to most of them. A workload that must never run twice can turn this off.
+
+### Workloads with volumes: a standby copy
+
+A volume can name one standby node. It is optional: a volume without one behaves as it does today.
+
+- **Active and standby.** The active node writes. The standby only receives a Btrfs snapshot at an interval, for example every 30 seconds, and only what changed since the last one. Today `btrfs send` always sends the whole volume, so sending only the changes is new work.
+- **Any application.** The copy is what a power cut would leave. Databases with a journal recover from that by themselves.
+- **Writes since the last snapshot are lost** in a failover. `kt describe` and an alert show how old the copy is.
+- **Failover.** When the active node is lost, the master makes the standby active and starts the workload there. The old node discards its copy when it returns, and becomes the standby.
+- A standby does not replace backups: a deleted file is soon deleted there too.
+
+### Fencing without an operator
+
+The master cannot tell a dead node from one that is only cut off. If the old node still writes after a failover, the two copies differ and writes are lost. So the old node must stop by itself first.
+
+- **The node stops itself.** A worker without contact for, say, 20 seconds stops its instances whose volumes have a standby. The master waits longer, say 40 seconds, before it makes the standby active. The wait must cover the time to stop, which is 10 seconds now.
+- **A hardware or kernel watchdog** restarts the host if the agent itself hangs. Without it, a stuck agent would stop nothing.
+- **A master that is down must not stop everything.** There is one master, and today instances keep running without it. If losing the master alone were enough, a restart of the master could stop every such workload in the cluster. So a worker stops only when it reaches neither the master nor the standby node. The master makes a standby active only if that node also has no contact with the active one.
+- **Power off through a cloud API or IPMI** can be added as stronger proof.
+- Workloads with volumes but no standby are not affected: they keep running, as today.
+
+### Synchronous copies, separate
+
+For volumes that may not lose any write, a separate component based on DRBD, installed like a plugin, as Longhorn is for Kubernetes. A write counts as done only when the other node has it too.
+
+- Every write waits for the network, so it needs a fast and stable one.
+- DRBD copies block devices, and Kontiner's volumes are Btrfs subvolumes, so this is another kind of volume.
+- It needs three nodes, or two and a witness, to avoid two active sides.
+
+### To decide
+
+- Whether a snapshot every 30 seconds is cheap enough, also with Btrfs quotas on. Measure the two together.
+- Whether the standby copy counts toward the storage limit of the Box.
+- How the standby is chosen, and what happens when it is lost too.
+
+### Order
+
+1. Replace workloads without volumes.
+2. Send only what changed, and keep a standby up to date, with failover by an operator.
+3. Automatic failover, after tests that cut the network, hang the agent, and stop the master.
+4. DRBD.
+
 ## Reliability
 
 - Restore drills, failure tests on a real cluster, and a long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability) and the [test plan](docs/testing.md).
-- Replace the replicas of a lost node without `kt node fence`, for workloads without volumes.
+- Handle a [lost node](#when-a-node-is-lost) without an operator.
