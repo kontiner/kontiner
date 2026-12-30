@@ -1,6 +1,6 @@
 # Roadmap
 
-What comes next, in order of priority. It is a direction, not a promise, and has no dates. Detailed work items are in [tasks.md](tasks.md) (in Indonesian).
+What comes next, in order of priority. It is a direction, not a promise, and has no dates. The details are in [PLAN.md](PLAN.md).
 
 ## Now: reliability
 
@@ -15,12 +15,11 @@ What comes next, in order of priority. It is a direction, not a promise, and has
 
 ## Later
 
-- Tenants that own several Boxes, with their own access scope and quotas
+- [Multi-tenancy](PLAN.md#multi-tenancy): tenants that own several Boxes, with their own access scope, quotas, and dedicated nodes
 - Resize recommendations for workloads
 
 ## Not planned
 
 - Compatibility with the Kubernetes API
-- Isolation strong enough for tenants who run code that does not trust each other. That needs separate hosts or VMs
 
 To suggest a change, open an issue.

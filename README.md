@@ -40,7 +40,7 @@ static binary (`kt`).
 - **Works across subnets.** Workers on the same LAN are routed directly;
   workers behind a router are joined with IP-in-IP.
 
-See the [design](DESIGN.md), the [operator guide](docs/README.md), and the [task list](tasks.md).
+See the [design](DESIGN.md), the [operator guide](docs/README.md), and the [plan](PLAN.md).
 
 ## Architecture
 
@@ -368,7 +368,7 @@ See [Choosing or changing the Traefik ports](docs/networking.md#choosing-or-chan
 
 A worker can also run a Box from a local file without a master: copy `hello.yaml` to `/var/lib/kontiner/boxes/` and run `sudo kt worker run` ([standalone mode](docs/setup-worker.md#standalone-mode-without-a-master)).
 
-Next: [master setup](docs/setup-master.md), [worker setup](docs/setup-worker.md), [deploying a Box](docs/deploy-box.md), [monitoring](docs/observability.md), and the [implementation status](tasks.md). The master uses embedded etcd by default.
+Next: [master setup](docs/setup-master.md), [worker setup](docs/setup-worker.md), [deploying a Box](docs/deploy-box.md), [monitoring](docs/observability.md), and the [plan](PLAN.md). The master uses embedded etcd by default.
 
 Ready-made example manifests are in [`scripts/samples/`](scripts/samples), including `web.yaml` (stateless), `redis.yaml` (stateful), and [PostgreSQL active/passive](scripts/samples/postgres-active-passive.md) with streaming replication and manual failover.
 

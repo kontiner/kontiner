@@ -1,6 +1,6 @@
 # Desain Kontiner
 
-**Status** — Design document: the architecture and the reasons behind it. Implementation status per feature is in [tasks.md](tasks.md); how to use what is available is in the [documentation](#documentation).
+**Status** — Design document: the architecture and the reasons behind it. What is still missing is in [PLAN.md](PLAN.md); how to use what is available is in the [documentation](#documentation).
 
 Kontiner menjalankan aplikasi dalam container Linux, memindahkan workload beserta volume antar-worker, dan memberikan alamat layanan yang stabil. Target awalnya adalah satu master, dua worker Linux, satu Traefik sebagai ingress, dan satu operator atau tim yang saling dipercaya. Pemindahan workload stateful dilakukan dengan menghentikan instance sumber dan membuat instance baru di tujuan. Data di volume bernama ikut pindah.
 
@@ -47,7 +47,7 @@ This page is also the entry point to the documentation. The operator guide is in
 
 - [Go SDK](docs/sdk.md): the public Go client.
 - [Plugin kinds](docs/plugin-kinds.md) and the [plugin list](plugins/README.md): kinds added by plugins, such as the Vault External Secret Operator.
-- [Task list](tasks.md): feature status and acceptance criteria.
+- [Plan](PLAN.md): what is missing, such as multi-tenancy, and in which order it comes.
 - [Kontiner.pdf](docs/Kontiner.pdf): an introduction deck for infrastructure providers.
 
 ## Control plane dan data plane
