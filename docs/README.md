@@ -2,7 +2,7 @@
 
 This guide explains how to set up and operate a small Kontiner cluster. For the full architectural background, read [DESIGN.md](../DESIGN.md).
 
-Start with the [Quick start](../README.md#quick-start): install the master, install a worker node, then the CLI. To install step by step from a repository checkout, see [Install from source](install-from-source.md). Feature status and acceptance tests are tracked in [tasks.md](../tasks.md).
+Start with the [Quick start](../README.md#quick-start): install the master, install a worker node, then the CLI. To install step by step from a repository checkout, see [Install from source](install-from-source.md). What is still missing is in the [plan](../PLAN.md).
 
 ## Contents
 
