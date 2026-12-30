@@ -4,6 +4,7 @@ What comes next, in order of priority. It is a direction, not a promise, and has
 
 ## Now: reliability
 
+- [Updates without failed requests](PLAN.md#updates-without-failed-requests) behind an Ingress, also with one replica
 - Restore drills: a volume and a master, from [backups](docs/backup.md)
 - Failure tests on a real cluster: load balancing, a lost worker, disk pressure, a lost control plane ([test plan](docs/testing.md))
 - A long run of real workloads without data loss

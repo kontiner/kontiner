@@ -4,6 +4,19 @@ What is missing and in which order we want to build it. Checked against the code
 
 An item leaves this file when it is merged with tests and documentation. This file replaces `tasks.md`, which no longer matched the code. Its tickets, such as KON-2.9, are still named in code comments and older documents: read them in [the last version of that file](https://github.com/savana-id/kontiner/blob/v0.1.64/tasks.md).
 
+## Updates without failed requests
+
+**Status: found by reading the code, not reproduced yet.** It affects every update behind an Ingress, so it comes first.
+
+A rollout starts the new instance before it stops the old one (`maxSurge` 1, `maxUnavailable` 0). Behind an Ingress that is not enough. Traefik asks for its routes every 5 seconds, and the master stops the old instance as soon as the new one is ready, without waiting for Traefik. A workload with one replica can then answer with errors for about 5 seconds: Traefik knows only the old instance, which has stopped. The benchmark does not show this, because it measures through a NodePort.
+
+1. **Reproduce it** with one replica behind an Ingress, under load, and keep that as a test.
+2. **Wait for Traefik.** After the new instance is ready, the master takes the old one out of the routes, and tells it to stop only when Traefik has loaded that configuration. Traefik already confirms what it loaded, but today only the end of a rollout waits for it. A time limit keeps a Traefik that is down from blocking the rollout.
+3. **The same for every planned stop:** an update, restart, rollback, drain, fewer replicas, and `kt delete instance`.
+4. **Time to stop per workload.** It is 10 seconds for all today.
+
+Two cases remain. A workload without a readiness check counts as ready once its process runs, so warn about that at apply. A workload with volumes stops the old instance first, because a volume has one writer.
+
 ## Resource limits per Box
 
 **Status: designed, not built.** Useful without tenants too, so it comes before them.
