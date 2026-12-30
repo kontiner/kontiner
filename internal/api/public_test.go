@@ -123,6 +123,16 @@ func TestPublicListenerRoutesAndRoles(t *testing.T) {
 			t.Errorf("internal route %s %s on the public listener: %d %s %v", r.method, r.path, code, ec, err)
 		}
 	}
+	// A refused command tells where it does work: kt prints this message.
+	res, err := p.client(p.identity("remote", ca.RoleOperator, 24*time.Hour)).Post(p.pub.URL+"/api/v1/portal/identity", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || !strings.Contains(string(refusal), "private API address") || !strings.Contains(string(refusal), "on the master host") {
+		t.Errorf("kt setup portal through the public listener: %d %s", res.StatusCode, refusal)
+	}
 	// Only operators and deployers.
 	for _, role := range []string{ca.RoleWorker, ca.RoleMonitoring} {
 		c := p.client(p.identity("x", role, 24*time.Hour))

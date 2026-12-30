@@ -13,6 +13,7 @@ import (
 	"github.com/savana-id/kontiner/internal/version"
 	"github.com/savana-id/kontiner/internal/vertical"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,11 +90,16 @@ func statePath(dataDir string) string  { return filepath.Join(dataDir, "master",
 // own cross-process lock. Bootstrap must have run first.
 func OpenAuthority(dataDir string) (*Master, error) {
 	authority, existed, err := ca.LoadFrom(pkiDir(dataDir))
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, fmt.Errorf("%w: this command reads the master's own files: run it with sudo", err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if !existed {
-		return nil, fmt.Errorf("no cluster CA in %s: run `kt master init` first", pkiDir(dataDir))
+		return nil, fmt.Errorf("no cluster CA in %s: this command works on the master's own files, not through the API. "+
+			"Run it on the master host, with --data-dir if they are elsewhere (the installer uses /var/lib/kontiner-master). "+
+			"Only a new cluster needs `kt master init`", pkiDir(dataDir))
 	}
 	return &Master{DataDir: dataDir, CA: authority, Tokens: enroll.NewStore(tokensPath(dataDir)), Version: version.Version}, nil
 }

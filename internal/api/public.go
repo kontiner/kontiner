@@ -23,6 +23,12 @@ import (
 //   - every mutation and every refusal is logged (caller, source, method,
 //     path, status; never headers, bodies, or credentials).
 
+// notPublic answers a route that only the private listener serves. The CLI
+// prints it as it is, so it says what to do.
+const notPublic = "not available at the master's public address. Run the command with the master's private API address, " +
+	"from the private network or a VPN, or on the master host. " +
+	"The public address only serves kt apply, kt get nodes, kt get box, and following an operation"
+
 // DefaultPublicMaxCertLifetime bounds the lifetime of a client certificate
 // the public listener accepts.
 const DefaultPublicMaxCertLifetime = 30 * 24 * time.Hour
@@ -64,7 +70,7 @@ func (s *Server) PublicHandler(api http.Handler, maxLifetime time.Duration) http
 		mux.Handle(p, api)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeErr(w, http.StatusForbidden, CodeForbidden, "not available on the public listener: use the private network")
+		writeErr(w, http.StatusForbidden, CodeForbidden, notPublic)
 	})
 	gate := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := identity(r)

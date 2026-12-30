@@ -75,6 +75,11 @@ Usage:
   kt volume create NAME --node NODE
                         Create a named volume on a chosen worker (apply creates missing ones)
 
+These work on the files of the host that they run on, so run them on the master
+or worker itself: kt master, kt node token, kt node join, kt worker, kt registry,
+kt image, kt upgrade, and kt backup (except keygen). The others use the API and
+run on any computer that reaches it.
+
 Run "kt <command> --help" for command options.
 `
 

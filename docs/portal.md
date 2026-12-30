@@ -10,6 +10,8 @@ Set up [Traefik](networking.md#installing-traefik) first, and point the DNS of t
 kt setup portal --host portal.lab.example --allow-from 10.0.0.0/8
 ```
 
+The command uses the API, so it runs on any computer that reaches the master's **private** address, over a VPN too. It does not work through the master's [public address](setup-master.md#cli-access-from-outside-the-network-public-ip-no-dns), which serves only a few commands.
+
 Open the address that it prints and sign in as `admin`. On a terminal the command also shows the first password; elsewhere, such as in CI, it prints the `kt exec` command that reads it, so that the password reaches no log. The portal asks for a new one at the first sign-in.
 
 | Flag | Meaning |
