@@ -2,12 +2,14 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 
 	"github.com/savana-id/kontiner/internal/ca"
 	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/master"
+	"github.com/savana-id/kontiner/internal/operation"
 )
 
 // UnfenceRequest is the evidence that a fenced node's instances were stopped
@@ -37,8 +39,27 @@ func (s *Server) nodeOpRoutes(mux *router) {
 	mux.HandleFunc("POST /api/v1/nodes/{name}/drain/versions/{version}", s.requireID(s.drainNodeAt, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/fence", s.requireID(s.fenceNode, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/unfence", s.requireID(s.unfenceNode, ca.RoleOperator))
+	mux.HandleFunc("POST /api/v1/nodes/{name}/ingress", s.requireID(s.ingressNode(true), ca.RoleOperator))
+	mux.HandleFunc("DELETE /api/v1/nodes/{name}/ingress", s.requireID(s.ingressNode(false), ca.RoleOperator))
 	mux.HandleFunc("GET /api/v1/restore-hold", s.require(s.restoreHold, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/restore-hold/release", s.requireID(s.releaseHold, ca.RoleOperator))
+}
+
+// ingressNode serves POST and DELETE /api/v1/nodes/{name}/ingress.
+func (s *Server) ingressNode(on bool) func(http.ResponseWriter, *http.Request, Identity) {
+	return func(w http.ResponseWriter, r *http.Request, id Identity) {
+		n, err := s.M.SetIngressNode(r.PathValue("name"), on, id.Name)
+		if errors.Is(err, master.ErrIngressNode) || errors.Is(err, operation.ErrTargetBusy) {
+			writeErr(w, http.StatusConflict, CodeConflict, err.Error())
+			return
+		}
+		if err != nil {
+			fromError(w, err)
+			return
+		}
+		s.audit(id, fmt.Sprintf("ingress controller on node %s: %t", n.Name, on))
+		writeJSON(w, http.StatusOK, n)
+	}
 }
 
 func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, id Identity) {

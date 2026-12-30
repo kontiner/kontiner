@@ -9,6 +9,7 @@
 //	GET  /api/v1/nodes/{name}              operator
 //	POST /api/v1/nodes/{name}/cordon       operator
 //	POST /api/v1/nodes/{name}/uncordon     operator
+//	POST /api/v1/nodes/{name}/ingress      operator                   may run the ingress controller (DELETE: not any more)
 //	POST /api/v1/nodes/{name}/drain        operator                   cordon, move stateless instances away
 //	GET  /api/v1/nodes/{name}/drain        operator                   what is left on the node
 //	GET  /api/v1/nodes/{name}/drain/preview operator                  what a drain would do; changes nothing
