@@ -140,7 +140,9 @@ func TestDynamicWithoutRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var d struct{ HTTP map[string]map[string]json.RawMessage }
+	var d struct {
+		HTTP map[string]map[string]json.RawMessage
+	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestDeadNodeSmoke(t *testing.T) {
 		return r
 	}
 	raw, err := Dynamic(master.IngressConfig{Generation: 1, Routes: []master.IngressRoute{
-		route("gone", addr(good), gone), route("drops", addr(drops), addr(drops))}}, nil)
+		route("gone", addr(good), gone), route("fine", addr(good), addr(good)), route("drops", addr(drops), addr(drops))}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestDeadNodeSmoke(t *testing.T) {
 		t.Fatalf("start Traefik: %v %s", err, out)
 	}
 	t.Cleanup(func() { exec.Command("docker", "rm", "-f", name).Run() })
-	c := &http.Client{Timeout: 10 * time.Second}
+	c := &http.Client{Timeout: 15 * time.Second}
 	send := func(host, path, body string) (int, string, time.Duration) {
 		req, _ := http.NewRequest(http.MethodPost, "http://"+web+path, strings.NewReader(body))
 		req.Host = host
@@ -94,24 +95,33 @@ func TestDeadNodeSmoke(t *testing.T) {
 		}
 	}
 
-	body, waited := strings.Repeat("order ", 1000), 0
-	for i := range 6 {
-		code, answer, took := send("gone", "/", body)
-		if code != http.StatusOK || answer != body || took > DialTimeout+time.Second {
-			t.Errorf("request %d: %d after %s, %d bytes back", i, code, took, len(answer))
-		}
-		if took >= DialTimeout {
-			waited++
-		}
+	// Under load, few requests meet the instance that is gone, and those are
+	// tried again. By chance, all the tries of one can meet it.
+	body := strings.Repeat("order ", 1000)
+	var failed, waited atomic.Int32
+	var wg sync.WaitGroup
+	const n = 300
+	for range n {
+		wg.Go(func() {
+			code, answer, took := send("gone", "/", body)
+			if code != http.StatusOK || answer != body {
+				failed.Add(1)
+			} else if took >= DialTimeout {
+				waited.Add(1)
+			}
+		})
+		time.Sleep(20 * time.Millisecond)
 	}
-	if waited == 0 {
-		t.Error("no request met the instance that is gone")
+	wg.Wait()
+	t.Logf("%d of %d requests failed, %d waited", failed.Load(), n, waited.Load())
+	if failed.Load() > n/50 || waited.Load() == 0 || waited.Load() > n/10 {
+		t.Error("want nearly all to succeed at once, and some to wait for the instance that is gone")
 	}
 	// Errors of the application do not take its instance away.
 	for range 4 {
-		send("gone", "/error", "")
+		send("fine", "/error", "")
 	}
-	if code, _, _ := send("gone", "/", body); code != http.StatusOK {
+	if code, _, _ := send("fine", "/", body); code != http.StatusOK {
 		t.Errorf("after errors of the application: %d", code)
 	}
 	// It received this one, so nobody may get it again.

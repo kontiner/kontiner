@@ -330,6 +330,10 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
 
 Only one operation per Box may run at a time. A second apply is rejected (code 5) until the first operation finishes or is cancelled with `kt operation abort OP_ID`. An apply with identical contents creates no new revision, but still creates an operation so the Box is converged. Every apply carries a random `Idempotency-Key`. Network failures are retried with the same key, so nothing is applied twice.
 
+### When a node is gone
+
+The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer.
+
 ### Limit a whole Box
 
 An operator can limit the CPU and memory that a Box may ask for:

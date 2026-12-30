@@ -56,6 +56,9 @@ const (
 // DialTimeout is how long Traefik tries to connect to an instance.
 const DialTimeout = 2 * time.Second
 
+// attempts is how often Traefik tries to connect for one request.
+const attempts = 4
+
 // Names in the dynamic configuration.
 const (
 	transport = "kontiner"
@@ -265,8 +268,10 @@ func HostPorts(b manifest.Bundle) (httpPort, httpsPort int) {
 // on websecure, and its web router redirects there.
 //
 // While a node is gone, until the master takes its instances out of the
-// routes, a request that cannot connect within DialTimeout goes to the next
-// instance. Traefik sends a request again only when it could not connect, so
+// routes, a request that cannot connect within DialTimeout is tried again.
+// Traefik picks the instance with fewer open requests (p2c), and they pile up
+// at the one that is gone, so few requests meet it. In turns (wrr, Traefik's
+// default), a fifth of them failed even with a second try. Traefik sends a request again only when it could not connect, so
 // an application never gets it twice. Its passive health check is not used: it
 // counts every 5xx answer of the application as a failure, so an application
 // with an error could lose all its instances at once.
@@ -277,6 +282,7 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 	type service struct {
 		LoadBalancer struct {
 			Servers          []server `json:"servers"`
+			Strategy         string   `json:"strategy"`
 			ServersTransport string   `json:"serversTransport"`
 		} `json:"loadBalancer"`
 	}
@@ -304,7 +310,7 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 		for _, b := range r.Backends {
 			svc.LoadBalancer.Servers = append(svc.LoadBalancer.Servers, server{URL: "http://" + b.Address})
 		}
-		svc.LoadBalancer.ServersTransport = transport
+		svc.LoadBalancer.Strategy, svc.LoadBalancer.ServersTransport = "p2c", transport
 		services[name] = svc
 		var again []string
 		if len(r.Backends) > 1 {
@@ -337,7 +343,7 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 			"middlewares": map[string]any{
 				GenerationMiddleware: map[string]any{"headers": map[string]any{
 					"customRequestHeaders": map[string]string{GenerationHeader: strconv.FormatUint(c.Generation, 10)}}},
-				retry:            map[string]any{"retry": map[string]int{"attempts": 2}},
+				retry:            map[string]any{"retry": map[string]int{"attempts": attempts}},
 				"kontiner-https": map[string]any{"redirectScheme": map[string]any{"scheme": "https", "permanent": true}},
 			},
 		},
