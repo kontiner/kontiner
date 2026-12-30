@@ -37,19 +37,22 @@ and 503 appears when there are no backends.
 
 1. While load is running, cut `w2`'s network (`ip link set <if> down` or block
    it in the firewall). Do not power it off.
-2. After the heartbeat limit, `kt get nodes` shows `w2` fenced. The `web`
+2. After the heartbeat limit, `kt get nodes` shows `w2` as `NotReady`. The `web`
    replicas on `w2` are replaced on other workers and `w2`'s routes are
    removed from NGINX.
 3. During the partition, check that the instances on `w2` keep running
-   locally, but that the `w2` agent is rejected when it calls the API with its
-   old token.
-4. Restore the network. `w2` gets no placements until proof of stop is given
-   (`stop`, `power`, or `storage`) and the operator runs uncordon.
+   locally. Restore the network: `w2` stops the copies that were replaced, and
+   takes new instances again.
+4. Cut the network again and run `kt node fence w2`. Restore the network: the
+   `w2` agent is rejected with its old token, and `w2` gets no placements until
+   proof of stop is given (`stop`, `power`, or `storage`) and the operator runs
+   uncordon.
 5. Repeat with the worker that holds `db-data`: the volume must not be mounted
    writable on another worker before the proof of stop covers that volume.
 
 **Passes if** client errors only happen during the detection window, there
-are never two writers of `db-data`, and `w2` comes back cordoned.
+are never two writers of `db-data`, and `w2` comes back cordoned after the
+fence.
 
 ## 3. Disk pressure
 

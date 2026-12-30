@@ -76,8 +76,10 @@ node. Medians of 3 runs; node loss is 2 runs, footprint is 1.
 
 Read these with care:
 
-- **Kontiner does not replace a lost node's instances by itself**, by design: an
-  operator runs `kt node fence`. The benchmark waits two minutes, then does. It
+- **This Kontiner did not replace a lost node's instances by itself**: an
+  operator ran `kt node fence`. The benchmark waits two minutes, then does. Since
+  then Kontiner replaces those without volumes after 30 s. That took 32.5 s in one
+  run on 31 December 2026, with 12 replicas in these VMs but a smaller image. It
   is not known why one of the two replacements took 18 s; the power-off of that run
   was slow too (5.7 s instead of 0.4 s), so the laptop may have been busy.
 - **Lost nodes got a fix after a first run.** The master now stops sending traffic

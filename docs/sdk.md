@@ -107,7 +107,7 @@ res, err = c.PatchWorkload(ctx, "shop", "web", map[string]any{
 }, sdk.PatchOptions{IfRevision: 7})
 ```
 
-- **Instances are replaced gradually** when the change affects what runs in an instance: image, env, files, user, resources, volumes, readiness, init, `stopTimeout`. Replacement follows the workload's rollout policy (default: one extra instance at a time, ready instances never below replicas).
+- **Instances are replaced gradually** when the change affects what runs in an instance: image, env, files, user, resources, volumes, readiness, init, `stopTimeout`, `whenNodeLost`. Replacement follows the workload's rollout policy (default: one extra instance at a time, ready instances never below replicas).
 - **Replicas restart nothing**: it only adds or stops instances. The same goes for `scaling`, `rollout`, and `progressDeadline`.
 - **No change** (`Changed == false`): no new revision and nothing restarts.
 - **Concurrent changes.** `IfRevision` makes the change fail (`ErrPrecondition`) if the Box has moved to another revision. `SetEnv` and `UnsetEnv` use it automatically so variables changed by someone else are not overwritten; retry the call if it fails.
