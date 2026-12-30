@@ -400,6 +400,7 @@ func (m *Master) reconcileCluster(now time.Time) error {
 	if err := m.collect(); err != nil {
 		errs = append(errs, err)
 	}
+	m.tryScaleIngress()
 	if err := m.repairBoxes(now); err != nil {
 		errs = append(errs, err)
 	}
@@ -792,7 +793,7 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 
 	mem := deploy.Member{Kind: "Workload", Name: w.Name, Phase: string(operation.Running)}
 	want := w.Spec.Replicas
-	systemOnly := systemPlacement(rec.Name, list)
+	home := placement(rec.Name, list)
 	var cur, old, gone []Assignment
 	stopping, leaving := 0, ""
 	for _, a := range all {
@@ -812,7 +813,7 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 				leaving = a.InstanceID
 			}
 		case currentFor(a, w) && !a.Replace && a.APIAccess == rec.apiAccessFor(w.Name) &&
-			(len(a.Volumes) != 0 || (nodes[a.Node].SystemWorker == systemOnly && !evicting(nodes[a.Node]))):
+			(len(a.Volumes) != 0 || (belongs(home, nodes[a.Node]) && !evicting(nodes[a.Node]))):
 			// A stateless instance on a draining or fenced node is replaced
 			// elsewhere like an outdated one; one with volumes stays with
 			// its data.
@@ -993,7 +994,6 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	// Only nodes that report place new instances: a registration whose
 	// agent never ran, or a silent node, would leave them pending.
 	req.Now, req.HeartbeatGrace = now, HeartbeatGrace
-	req.SystemOnly = systemPlacement(rec.Name, list)
 	// Capacity is shared by every Box: reserve it under the placement lock,
 	// from the assignments as they are now, not as this pass first read
 	// them (another Box may have been placed since).
@@ -1003,6 +1003,7 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	if err != nil {
 		return mem, "", false, err
 	}
+	placeFor(&req, rec.Name, w.Name, list, fresh)
 	fit := withAllocations(list, fresh)
 	if wait, failure, err := m.provisionVolumes(rec, req, fit, now); err != nil {
 		return mem, "", false, err

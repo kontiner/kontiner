@@ -187,11 +187,20 @@ func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 		here = here || (a.Node == node && !a.Stop)
 	}
 	if here {
+		// Only the instance of this node: with that one down, the port must
+		// not lead to another node, so that whoever checks it notices.
+		local := s
+		local.all = map[string]Assignment{}
+		for id, a := range s.all {
+			if a.Node == node {
+				local.all[id] = a
+			}
+		}
 		for _, sv := range rec.Bundle.Services {
 			if sv.Spec.Type != manifest.ServiceTypeHostPort {
 				continue
 			}
-			hp := podnet.NodePort{Port: sv.Spec.HostPort, Box: rec.Name, Service: sv.Name, Endpoints: m.serviceEndpoints(rec, sv, s), ProxyProtocol: true}
+			hp := podnet.NodePort{Port: sv.Spec.HostPort, Box: rec.Name, Service: sv.Name, Endpoints: m.serviceEndpoints(rec, sv, local), ProxyProtocol: true}
 			p.HostPorts = append(p.HostPorts, hp)
 		}
 		sort.Slice(p.HostPorts, func(i, j int) bool { return p.HostPorts[i].Port < p.HostPorts[j].Port })

@@ -16,6 +16,9 @@ import (
 type Request struct {
 	Resources       cluster.Resources
 	SystemOnly      bool              // use only the dedicated system worker
+	IngressOnly     bool              // use only it and the nodes marked for the ingress controller
+	OnePerNode      bool              // never two of the replicas on one node
+	Taken           map[string]bool   // with OnePerNode, nodes that have one already
 	Arch            string            // required CPU arch; empty = any
 	NodeSelector    map[string]string // required node labels
 	RequiredVolumes []string          // named volumes that pin placement
@@ -30,13 +33,29 @@ type Request struct {
 	HeartbeatGrace time.Duration
 }
 
+// Eligible reports whether the node is one for the Box of req at all, whatever
+// its state, and if not, why.
+func (req Request) Eligible(n cluster.Node) (bool, string) {
+	switch {
+	case req.IngressOnly:
+		if !n.SystemWorker && !n.Ingress {
+			return false, "not marked for the ingress controller (kt node ingress)"
+		}
+	case req.SystemOnly && !n.SystemWorker:
+		return false, "requires the dedicated system worker"
+	case !req.SystemOnly && n.SystemWorker:
+		return false, "reserved for system Boxes"
+	}
+	return true, ""
+}
+
 // Fit reports whether a node can take a replica of req, and if not, why.
 func Fit(n cluster.Node, req Request) (bool, string) {
-	if req.SystemOnly && !n.SystemWorker {
-		return false, "requires the dedicated system worker"
+	if ok, why := req.Eligible(n); !ok {
+		return false, why
 	}
-	if !req.SystemOnly && n.SystemWorker {
-		return false, "reserved for system Boxes"
+	if req.OnePerNode && req.Taken[n.Name] {
+		return false, "has a replica already, and they use the same host ports"
 	}
 	if n.Fenced {
 		return false, "node is fenced"
@@ -111,6 +130,13 @@ func Schedule(req Request, replicas int, nodes []cluster.Node) Result {
 	work := make([]cluster.Node, len(nodes))
 	copy(work, nodes)
 	placedCount := make([]int, len(work))
+	if req.OnePerNode {
+		taken := map[string]bool{}
+		for name := range req.Taken {
+			taken[name] = true
+		}
+		req.Taken = taken
+	}
 
 	var res Result
 	for r := 0; r < replicas; r++ {
@@ -133,6 +159,9 @@ func Schedule(req Request, replicas int, nodes []cluster.Node) Result {
 		work[best].Allocated.CPUMillis += req.Resources.CPUMillis
 		work[best].Allocated.MemBytes += req.Resources.MemBytes
 		placedCount[best]++
+		if req.OnePerNode {
+			req.Taken[work[best].Name] = true
+		}
 	}
 	return res
 }

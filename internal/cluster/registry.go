@@ -98,6 +98,11 @@ func (r *NodeRegistry) Uncordon(name string) (Node, error) {
 	return r.update(name, func(n *Node) error { n.Cordoned, n.Draining = false, false; return nil })
 }
 
+// SetIngress records whether the ingress controller may run on the node.
+func (r *NodeRegistry) SetIngress(name string, on bool) (Node, error) {
+	return r.update(name, func(n *Node) error { n.Ingress = on; return nil })
+}
+
 // SetDrain marks a node draining (also unschedulable). The controller evicts
 // its instances; this only records intent.
 func (r *NodeRegistry) SetDrain(name string, draining bool) (Node, error) {

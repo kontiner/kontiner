@@ -320,7 +320,8 @@ func (m *Master) candidate(id string, now time.Time) (c candidate, blocked strin
 	}
 	vols := c.req.RequiredVolumes
 	c.req.RequiredVolumes = nil // they come along
-	c.req.Arch, c.req.Now, c.req.HeartbeatGrace, c.req.SystemOnly = from.Arch, now, HeartbeatGrace, systemPlacement(a.Box, list)
+	c.req.Arch, c.req.Now, c.req.HeartbeatGrace = from.Arch, now, HeartbeatGrace
+	placeFor(&c.req, a.Box, a.Workload, list, c.all)
 	if len(vols) == 0 {
 		return c, "", nil
 	}

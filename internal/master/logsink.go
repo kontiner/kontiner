@@ -15,8 +15,9 @@ const (
 	LokiService   = "loki"
 )
 
-// IngressBox is the Box kt setup traefik installs: the cluster's one
-// ingress controller. Its workload IngressWorkload serves every Ingress;
+// IngressBox is the Box kt setup traefik installs: the cluster's
+// ingress controller, with one instance on each node for it (see
+// ingressnodes.go). Its workload IngressWorkload serves every Ingress;
 // only it may have Services of type HostPort, and its instances may reach
 // the Ingress backends of every Box.
 const (

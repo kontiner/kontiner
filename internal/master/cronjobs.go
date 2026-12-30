@@ -390,7 +390,7 @@ func (c *cronCtl) start(rec BoxRecord, cj manifest.Named[manifest.CronJobSpec], 
 		return "", err
 	}
 	req.Now, req.HeartbeatGrace = c.now, HeartbeatGrace
-	req.SystemOnly = systemPlacement(rec.Name, c.list)
+	placeFor(&req, rec.Name, cj.Name, c.list, c.all)
 	c.m.sched.Lock() // capacity is shared with Box rollouts running in parallel
 	defer c.m.sched.Unlock()
 	fresh, _, err := c.m.assignments()
