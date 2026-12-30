@@ -259,7 +259,7 @@ func (m *Master) ListServices() ([]ServiceSummary, error) {
 
 // ListIngresses lists every Ingress with the backends it routes to now.
 func (m *Master) ListIngresses() ([]IngressSummary, error) {
-	routes, err := m.buildRoutes(false)
+	routes, err := m.buildRoutes()
 	if err != nil {
 		return nil, err
 	}

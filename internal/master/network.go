@@ -199,25 +199,77 @@ func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 	if len(sources) == 0 {
 		return nil
 	}
-	// The ingress controller uses an instance that retires until it has
-	// loaded the routes without it.
-	routes, err := m.buildRoutes(true)
+	backends, err := m.ingressBackends(s)
 	if err != nil {
 		return err
 	}
-	in := &podnet.IngressAccess{Sources: sources, Backends: []string{}}
-	for _, r := range routes {
-		for _, b := range r.Backends {
-			if ap, err := netip.ParseAddrPort(b.Address); err == nil && ap.Addr().Is4() {
-				in.Backends = append(in.Backends, b.Address)
-			}
-		}
-	}
+	in := &podnet.IngressAccess{Sources: sources, Backends: backends}
 	sort.Strings(in.Sources)
 	sort.Strings(in.Backends)
 	in.Backends = slices.Compact(in.Backends)
 	p.Ingress = in
 	return nil
+}
+
+// ingressBackends are the IP:targetPort of every running instance behind an
+// Ingress. Unlike the routes, they include one that stops: it finishes the
+// requests under way, and the ingress controller must see its connections
+// close, or it uses them for the next instance with that address.
+func (m *Master) ingressBackends(s snapshot) ([]string, error) {
+	desired := map[string]BoxRecord{}
+	for _, rec := range s.boxes {
+		desired[rec.Name] = rec
+	}
+	revisions := map[string]BoxRecord{}
+	out := []string{}
+	for _, a := range s.all {
+		ip := runningIP(a, s.nodes)
+		if ip == "" || a.Job != "" {
+			continue
+		}
+		key := fmt.Sprintf("%s@%d", a.Box, a.RevisionNum)
+		own, ok := revisions[key]
+		if !ok {
+			var err error
+			if own, err = m.BoxRevision(a.Box, a.RevisionNum); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			revisions[key] = own
+		}
+		// The desired revision may have dropped the Ingress of an instance
+		// that stops, or its whole Box is being deleted.
+		recs := []BoxRecord{own}
+		if rec, ok := desired[a.Box]; ok {
+			if recs = []BoxRecord{rec}; a.retiring() {
+				recs = append(recs, own)
+			}
+		}
+		for _, rec := range recs {
+			for _, port := range ingressPorts(rec, own, a.Workload) {
+				out = append(out, netip.AddrPortFrom(netip.MustParseAddr(ip), uint16(port)).String())
+			}
+		}
+	}
+	return out, nil
+}
+
+// ingressPorts are the ports on which the Ingresses of rec reach an instance
+// of workload that runs revision own.
+func ingressPorts(rec, own BoxRecord, workload string) []int {
+	var out []int
+	for _, in := range rec.Bundle.Ingresses {
+		if !slices.ContainsFunc(rec.Bundle.Services, func(sv manifest.Named[manifest.ServiceSpec]) bool {
+			return sv.Name == in.Spec.Service && sv.Spec.Workload == workload
+		}) {
+			continue
+		}
+		for _, sv := range own.Bundle.Services {
+			if sv.Name == in.Spec.Service && sv.Spec.TargetPort > 0 {
+				out = append(out, sv.Spec.TargetPort)
+			}
+		}
+	}
+	return out
 }
 
 // serviceEndpoints are the IP:targetPort of the Service's ready instances of
@@ -272,11 +324,11 @@ func instanceIP(a Assignment, nodes map[string]cluster.Node) string {
 	return st.IP
 }
 
-// runningIP is the internal address of an instance that is not stopping
-// and not finished, or "".
+// runningIP is the internal address of an instance that has not finished, or
+// "". One that is stopping still finishes its work.
 func runningIP(a Assignment, nodes map[string]cluster.Node) string {
 	st := trusted(a, nodes)
-	if a.Stop || st == nil || st.IP == "" || st.Phase.Terminal() {
+	if st == nil || st.IP == "" || st.Phase.Terminal() {
 		return ""
 	}
 	if _, err := netip.ParseAddr(st.IP); err != nil {

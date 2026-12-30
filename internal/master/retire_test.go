@@ -219,9 +219,65 @@ func TestRetiringStaysReachable(t *testing.T) {
 		t.Error("the firewall shuts out the ingress controller while it still uses the instance")
 	}
 	l.ack()
-	l.step()
+	l.now = l.now.Add(2 * time.Second)
+	if err := l.m.Reconcile(l.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, stop := l.split(); !slices.Equal(stop, old) {
+		t.Fatalf("stopping %v, not %v", stop, old)
+	}
+	if !reach() {
+		t.Error("cut off while it finishes its requests")
+	}
+	if p, _ := l.m.NetworkPlan("a"); !slices.Contains(p.Boxes["shop"], l.ips[old[0]]) {
+		t.Error("shut out of its own Box while it finishes")
+	}
+	l.workers()
 	if reach() {
 		t.Error("still reachable after it stopped")
+	}
+}
+
+// Without the Ingress in the desired state the firewall still lets an
+// instance finish, but one that goes on running is closed.
+func TestReachableWithoutIngress(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(*lab)
+		open bool
+	}{
+		"Ingress removed, same instance": {func(l *lab) { l.applyDoc(shop("1", 1, "")) }, false},
+		"Ingress removed, new image":     {func(l *lab) { l.applyDoc(shop("2", 1, "")) }, true},
+		"Box deleted": {func(l *lab) {
+			if _, err := l.m.DeleteBox("shop", "", "ops"); err != nil {
+				l.t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t, cluster.Node{Name: "a", SystemWorker: true, Allocatable: cluster.Resources{CPUMillis: 8000, MemBytes: 8 << 30}},
+				node("b", 8000))
+			l.until(l.applyDoc(strings.NewReplacer("shop", IngressBox, "name: web", "name: "+IngressWorkload, "workload: web", "workload: "+IngressWorkload).Replace(shop("1", 1, ""))).ID, nil)
+			l.until(l.applyDoc(withIngress(shop("1", 1, ""))).ID, nil)
+			all, _, _ := l.m.assignments()
+			id := ""
+			for i, a := range all {
+				if a.Box == "shop" {
+					id = i
+				}
+			}
+			l.ingress = false
+			c.do(l)
+			l.step()
+			l.step()
+			p, err := l.m.NetworkPlan("b")
+			if err != nil || p.Ingress == nil {
+				t.Fatalf("%+v %v", p.Ingress, err)
+			}
+			if got := slices.Contains(p.Ingress.Backends, l.ips[id]+":8080"); got != c.open {
+				t.Errorf("reachable: %v, want %v", got, c.open)
+			}
+		})
 	}
 }
 
