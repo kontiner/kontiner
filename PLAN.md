@@ -158,14 +158,14 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ## Gaps with Docker Swarm
 
-**Status: not designed yet.** Checked against the code, in the order to work on them. A lost node is [above](#when-a-node-is-lost).
+**Status: designed, not built.** Checked against the code, in the order to work on them. A lost node is [above](#when-a-node-is-lost).
 
-1. **One Traefik.** It runs on `master-worker-node` with one replica, so every hostname is unreachable when that node is down. A NodePort is open on every worker and is not affected. Run Traefik on at least two nodes: see [below](#an-entrance-that-survives-a-lost-node).
-2. **Applications that hang.** An instance whose process ends is replaced, but one that runs and no longer answers is not noticed: readiness is checked only until it passes once. So it also keeps getting traffic, although the [test plan](docs/testing.md) expects it to leave the backends. Keep checking readiness, and add a liveness check that replaces the instance, with a growing pause between attempts.
-3. **One master.** While it is down, applications keep running, but nothing can be deployed, scaled, or repaired. An external etcd is supported, but several masters with leader election are not in the code, although [the master guide](docs/setup-master.md#ha-optional) reads as if they were. Correct that guide first.
-4. **Choosing nodes in a manifest,** by label. The scheduler can already do it.
-5. **One instance on every node,** as Swarm's global mode, for example for log agents.
-6. **UDP.** A Service takes only HTTP and TCP.
+1. [More than one Traefik](#an-entrance-that-survives-a-lost-node)
+2. [Applications that hang](#applications-that-hang)
+3. [Several masters](#several-masters)
+4. [Choosing nodes in a manifest](#choosing-nodes)
+5. [One instance on every node](#one-instance-on-every-node)
+6. [UDP](#udp)
 
 ### An entrance that survives a lost node
 
@@ -190,7 +190,50 @@ Kontiner needs these changes first:
 - **Confirmed routes per Traefik.** The master keeps one number for the routes that Traefik has loaded, so the first Traefik to confirm would count for all. It must wait for every one that is alive, also for [updates without failed requests](#updates-without-failed-requests).
 - **A Traefik that starts while the master is down** has no routes. Keep the last ones on its node.
 
-Several masters are a separate matter. They need no shared address: workers and `kt` can know the addresses of all of them, and try the next one.
+### Applications that hang
+
+An instance whose process ends is replaced. One that runs and no longer answers is not noticed: readiness is checked only until it passes once, so the instance keeps getting traffic, although the [test plan](docs/testing.md) expects it to leave the backends.
+
+- **Readiness is checked all the time.** An instance that fails several checks in a row gets no new traffic, and gets it again when it passes. It is not stopped.
+- **Liveness is a separate check,** and optional. An instance that fails it several times in a row is replaced, with a growing pause between attempts.
+- Do not use the same check for both without thought: if a database is down, liveness would restart every application that needs it, which does not help.
+- An existing workload gets the first change without a new manifest, and this can take an application with one replica out of traffic. Say so in the release notes.
+
+### Several masters
+
+Today there is one. While it is down, applications keep running, but nothing can be deployed, scaled, or repaired. [The master guide](docs/setup-master.md#ha-optional) reads as if several masters already worked. **Correct that first.**
+
+- **Three or five masters,** each with embedded etcd, form one etcd cluster. Three survive the loss of one. One master stays the default.
+- **Every master answers the API.** Workers and `kt` know all addresses and try the next one, so no shared address is needed.
+- **One leader runs the controllers and the scheduler.** It holds a lease in etcd. When it is lost, the lease ends after a few seconds and another master takes over. Each write of the leader must fail once its lease has ended, so that an old leader that was only slow cannot act beside the new one.
+
+What stands in the way today:
+
+- Embedded etcd is built for one member: it listens only on a local socket, and its timing suits a single member. Traffic between members needs mutual TLS.
+- The CA's private key, the key that encrypts Secrets, and the join tokens are files on the master's disk. The tokens can move to etcd. The two keys must be copied to each master in a safe way, never in plain text through etcd.
+- Workers hear of changes through a feed in the memory of one master. Each master must follow etcd instead.
+- Moving a volume passes through the memory of one master, so both workers must reach the same one.
+- `kt` contexts and workers store one server address.
+
+### Choosing nodes
+
+- **`nodeSelector`** is a requirement: the workload runs only on nodes with these labels, such as `disk: ssd`. The scheduler can already do it, but a manifest cannot ask for it.
+- **A preference** is not: use a node with this label if there is one, else another.
+- **Spreading.** The scheduler already prefers nodes with fewer replicas of the workload, among those that it places at the same time. Make it count the replicas that already run.
+- **Labels** can be set only when a node joins. Add a command to change them.
+- With tenants, an operator can reserve labels, so that a tenant cannot choose those nodes.
+
+### One instance on every node
+
+- A workload with `mode: global` has one instance on each node that fits, instead of a number of replicas. A separate field, because `replicas` is a number in manifests and the SDK.
+- A node that joins gets one by itself. On a cordoned node it stays, and it is never moved to another node.
+- With tenants, only an operator can use it. Otherwise one customer could take room on every node.
+
+### UDP
+
+- A Service can have `protocol: udp`, inside the Box, with `shareWith`, and as a NodePort.
+- The kernel forwarding, the firewall rules, and the connection tracking are written for TCP, and need UDP beside it. The NodePort proxy, which hosts with a firewall such as ufw use, needs its own UDP path.
+- Not through Traefik at first. A UDP packet carries no hostname, so every application would need its own port.
 
 ## Reliability
 
