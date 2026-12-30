@@ -13,6 +13,7 @@ What comes next, in order of priority. It is a direction, not a promise, and has
 
 - [Limits per Box](PLAN.md#resource-limits-per-box) on CPU, memory, and storage, with a size for each volume
 - [When a node is lost](PLAN.md#when-a-node-is-lost): replace workloads without volumes, then a standby copy for volumes with automatic failover. A volume never gets a second writer
+- [Gaps with Docker Swarm](PLAN.md#gaps-with-docker-swarm): more than one Traefik, replacing applications that hang, then more than one master
 - Finish CPU autoscaling for stateless workloads
 
 ## Later

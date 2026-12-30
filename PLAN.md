@@ -99,6 +99,17 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 Today the master stops sending traffic to a node after 30 seconds without a report. It replaces nothing until an operator runs `kt node fence`, and a workload with volumes also waits for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
+### Traffic recovers before the master decides
+
+In the benchmark, requests stopped failing 31 seconds after a node lost power, against 10 for Docker Swarm. Nearly all of it is the 30 seconds that the master waits, which should stay careful: a short network problem must not make a node count as lost. Traefik can react sooner by itself.
+
+- **Passive health check.** Traefik takes an instance out for a while when requests to it fail. The Traefik that Kontiner installs (v3.6) has this.
+- **A short connection timeout,** for example 2 seconds. It is needed too: Traefik waits up to 30 seconds by default to connect to a node that is gone, so without it nothing is won.
+- **Retry** a request that got no reply. Check first that this cannot send a request that changes data twice.
+- Only for workloads with at least two ready instances. With one, there is nowhere else to send traffic, and a few failed requests would take the whole application offline.
+
+This covers traffic through Traefik. The benchmark measures a NodePort, so add a test through an Ingress.
+
 ### Workloads without volumes
 
 The master replaces them by itself. Two copies for a while do no harm to most of them. A workload that must never run twice can turn this off.
@@ -139,10 +150,22 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ### Order
 
-1. Replace workloads without volumes.
-2. Send only what changed, and keep a standby up to date, with failover by an operator.
-3. Automatic failover, after tests that cut the network, hang the agent, and stop the master.
-4. DRBD.
+1. The passive health check and short timeout in Traefik.
+2. Replace workloads without volumes.
+3. Send only what changed, and keep a standby up to date, with failover by an operator.
+4. Automatic failover, after tests that cut the network, hang the agent, and stop the master.
+5. DRBD.
+
+## Gaps with Docker Swarm
+
+**Status: not designed yet.** Checked against the code, in the order to work on them. A lost node is [above](#when-a-node-is-lost).
+
+1. **One Traefik.** It runs on `master-worker-node` with one replica, so every hostname is unreachable when that node is down. A NodePort is open on every worker and is not affected. Run Traefik on at least two nodes, behind a floating IP or an external load balancer.
+2. **Applications that hang.** An instance whose process ends is replaced, but one that runs and no longer answers is not noticed: readiness is checked only until it passes once. So it also keeps getting traffic, although the [test plan](docs/testing.md) expects it to leave the backends. Keep checking readiness, and add a liveness check that replaces the instance, with a growing pause between attempts.
+3. **One master.** While it is down, applications keep running, but nothing can be deployed, scaled, or repaired. An external etcd is supported, but several masters with leader election are not in the code, although [the master guide](docs/setup-master.md#ha-optional) reads as if they were. Correct that guide first.
+4. **Choosing nodes in a manifest,** by label. The scheduler can already do it.
+5. **One instance on every node,** as Swarm's global mode, for example for log agents.
+6. **UDP.** A Service takes only HTTP and TCP.
 
 ## Reliability
 
