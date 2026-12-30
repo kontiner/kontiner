@@ -268,6 +268,14 @@ const (
 	MaxStopTimeout     = 10 * time.Minute
 )
 
+// Values of WhenNodeLost. A node that does not report can still run its
+// instances, so a replacement can mean two copies for a while. With
+// WhenLostWait an operator has to fence the node first.
+const (
+	WhenLostReplace = "replace"
+	WhenLostWait    = "wait"
+)
+
 // WorkloadSpec is a Workload.
 type WorkloadSpec struct {
 	Image    string `yaml:"image" json:"image"`
@@ -320,6 +328,10 @@ type WorkloadSpec struct {
 	// StopTimeout is how long the process has after SIGTERM to finish its
 	// work before SIGKILL (default 10s).
 	StopTimeout string `yaml:"stopTimeout,omitempty" json:"stopTimeout,omitempty"`
+	// WhenNodeLost says what happens to an instance whose node stopped
+	// reporting: WhenLostReplace (default) or WhenLostWait. One with volumes
+	// always waits.
+	WhenNodeLost string `yaml:"whenNodeLost,omitempty" json:"whenNodeLost,omitempty"`
 	// RestartedAt (RFC 3339) is set by kt rollout restart. Changing it
 	// replaces every instance with a rolling update although nothing else
 	// changed. An apply that leaves it out keeps the current value.
@@ -359,6 +371,12 @@ func Warnings(b *Bundle) []string {
 		}
 	}
 	return out
+}
+
+// ReplaceLost reports whether an instance is replaced when its node stops
+// reporting.
+func (s WorkloadSpec) ReplaceLost() bool {
+	return len(s.Volumes) == 0 && s.WhenNodeLost != WhenLostWait
 }
 
 // ServiceSpec is a private Service.
@@ -1217,6 +1235,15 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 		} else if v >= s.Deadline() {
 			p.add(at, "stopTimeout must be shorter than progressDeadline (%s): a rollout waits for old instances to stop", s.Deadline())
 		}
+	}
+	switch s.WhenNodeLost {
+	case "", WhenLostWait:
+	case WhenLostReplace:
+		if len(s.Volumes) > 0 {
+			p.add(at, "whenNodeLost: replace does not apply to a workload with volumes: its data is on the node")
+		}
+	default:
+		p.add(at, "whenNodeLost must be replace or wait")
 	}
 	surge, unavail := s.Rollout.Surge(), s.Rollout.Unavailable()
 	switch {

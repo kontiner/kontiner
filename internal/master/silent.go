@@ -28,8 +28,7 @@ func (m *Master) silentNodes(nodes map[string]cluster.Node) map[string]bool {
 
 // withdrawn are the IDs of the instances that get no new traffic because
 // their node went silent: their last status still says ready, but the node
-// may be gone. They are not replaced; that takes a fence, since the node may
-// also be running and only cut off from the master.
+// may be gone, or running and only cut off from the master.
 //
 // An instance stays in use while no instance of its workload is ready on a
 // node that reports: an address that may work is better than none.
@@ -52,4 +51,13 @@ func (m *Master) withdrawn(all map[string]Assignment, nodes map[string]cluster.N
 		}
 	}
 	return out
+}
+
+// lost reports whether a is to be replaced because its node went silent. The
+// node may still run it, so for a while there can be two; the node stops its
+// own once it reports again. Instances with volumes are never lost in this
+// sense: two writers would damage the data. Runs of a CronJob are not
+// replaced either: the job's next run follows its schedule.
+func lost(a Assignment, silent map[string]bool) bool {
+	return silent[a.Node] && a.Job == "" && len(a.Volumes) == 0 && a.Spec.ReplaceLost()
 }

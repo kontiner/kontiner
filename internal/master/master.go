@@ -74,6 +74,10 @@ type Master struct {
 	// silentNodes compares heartbeats with (nil: time.Now).
 	started time.Time
 	clock   func() time.Time
+	// short holds the Boxes that had lost instances at the last look of
+	// repairBoxes.
+	short   map[string]bool
+	shortMu sync.Mutex
 	// simulated: this is a copy that a preview tries things on. No ingress
 	// controller reads its routes.
 	simulated bool
