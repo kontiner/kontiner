@@ -323,7 +323,7 @@ Boxes are isolated from each other on the instance network. Besides [shared Serv
 
 ### Configuration acknowledgement
 
-Every route change raises a generation number. The agent on the worker running Traefik reads from Traefik's API which generation is active, then acknowledges it to the master. A Box rollout with a new Ingress is `Succeeded` once the generation that routes that Ingress is active in Traefik.
+Every route change raises a generation number. The agent on the worker running Traefik reads from Traefik's API which generation is active, then acknowledges it to the master. A Box rollout with a new Ingress is `Succeeded` once the generation that routes that Ingress is active in Traefik. An instance that is to stop also waits for this, for at most 15 seconds: see [rollouts](deploy-box.md). Until it stops, the firewall still lets Traefik reach it.
 
 ## During a move
 

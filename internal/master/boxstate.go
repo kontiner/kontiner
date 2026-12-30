@@ -132,7 +132,7 @@ func (m *Master) GetBoxStatus(box string) (BoxStatus, error) {
 			continue
 		}
 		v := InstanceView{ID: a.InstanceID, Workload: a.Workload, Revision: a.RevisionNum, Node: a.Node,
-			Phase: "Assigned", Ready: ready(a, nodes), Stopping: a.Stop, Usage: usage(a, nodes, now)}
+			Phase: "Assigned", Ready: ready(a, nodes), Stopping: a.retiring(), Usage: usage(a, nodes, now)}
 		if s := trusted(a, nodes); s != nil {
 			v.Phase, v.Reason = shownPhase(a, s, finished)
 			v.IP = s.IP

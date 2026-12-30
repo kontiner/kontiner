@@ -199,7 +199,9 @@ func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 	if len(sources) == 0 {
 		return nil
 	}
-	routes, err := m.buildRoutes()
+	// The ingress controller uses an instance that retires until it has
+	// loaded the routes without it.
+	routes, err := m.buildRoutes(true)
 	if err != nil {
 		return err
 	}

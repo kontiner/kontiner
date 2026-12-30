@@ -6,16 +6,13 @@ An item leaves this file when it is merged with tests and documentation. This fi
 
 ## Updates without failed requests
 
-**Status: found by reading the code, not reproduced yet.** It affects every update behind an Ingress, so it comes first.
+The master now waits for Traefik before it stops an instance behind an Ingress ([how](docs/deploy-box.md)). What is left:
 
-A rollout starts the new instance before it stops the old one (`maxSurge` 1, `maxUnavailable` 0). Behind an Ingress that is not enough. Traefik asks for its routes every 5 seconds, and the master stops the old instance as soon as the new one is ready, without waiting for Traefik. A workload with one replica can then answer with errors for about 5 seconds: Traefik knows only the old instance, which has stopped. The benchmark does not show this, because it measures through a NodePort.
+1. **Try it on a real cluster,** with containers on two nodes and requests that take long.
+2. **Time to stop per workload.** It is 10 seconds for all today.
+3. **Warn at apply** about a workload behind an Ingress without a readiness check: it counts as ready once its process runs.
 
-1. **Reproduce it** with one replica behind an Ingress, under load, and keep that as a test.
-2. **Wait for Traefik.** After the new instance is ready, the master takes the old one out of the routes, and tells it to stop only when Traefik has loaded that configuration. Traefik already confirms what it loaded, but today only the end of a rollout waits for it. A time limit keeps a Traefik that is down from blocking the rollout.
-3. **The same for every planned stop:** an update, restart, rollback, drain, fewer replicas, and `kt delete instance`.
-4. **Time to stop per workload.** It is 10 seconds for all today.
-
-Two cases remain. A workload without a readiness check counts as ready once its process runs, so warn about that at apply. A workload with volumes stops the old instance first, because a volume has one writer.
+A workload with volumes still stops the old instance first, because a volume has one writer.
 
 ## Resource limits per Box
 

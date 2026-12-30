@@ -57,8 +57,8 @@ func endpointAddr(n cluster.Node, port int) string {
 // buildRoutes derives routes from every Box's desired revision. Backends are
 // ready instances of the Service's workload of any revision still assigned
 // (old replicas keep serving during a rollout), each on the target port of
-// its own revision.
-func (m *Master) buildRoutes() ([]IngressRoute, error) {
+// its own revision. Those that retire are in it only when retiring is set.
+func (m *Master) buildRoutes(retiring bool) ([]IngressRoute, error) {
 	boxes, err := m.KV.List("boxes/")
 	if err != nil {
 		return nil, err
@@ -102,7 +102,7 @@ func (m *Master) buildRoutes() ([]IngressRoute, error) {
 				Service: in.Spec.Service, TLSRef: in.Spec.TLSRef, Backends: []Backend{}}
 			svc := services[in.Spec.Service]
 			for _, a := range all {
-				if a.Box != rec.Name || a.Workload != svc.Workload || a.Stop || !ready(a, nodes) || withdrawn[a.InstanceID] {
+				if a.Box != rec.Name || a.Workload != svc.Workload || a.Stop || a.Retire != nil && !retiring || !ready(a, nodes) || withdrawn[a.InstanceID] {
 					continue
 				}
 				if port := portOf(rec.Name, a.RevisionNum, in.Spec.Service); port > 0 {
@@ -126,7 +126,7 @@ func (m *Master) buildRoutes() ([]IngressRoute, error) {
 // refreshIngress recomputes the route table and bumps its generation when
 // it changed.
 func (m *Master) refreshIngress() error {
-	routes, err := m.buildRoutes()
+	routes, err := m.buildRoutes(false)
 	if err != nil {
 		return err
 	}
@@ -196,6 +196,9 @@ func (m *Master) AckIngress(gen uint64) (uint64, error) {
 		_, err = m.KV.Put(ingressAckKey, []byte(strconv.FormatUint(gen, 10)), rev)
 		if errors.Is(err, store.ErrConflict) {
 			continue
+		}
+		if err == nil {
+			m.notifyAll() // rollouts wait for it
 		}
 		return gen, err
 	}
