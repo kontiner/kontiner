@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -339,6 +340,25 @@ func (s WorkloadSpec) StopTime() time.Duration {
 		return d
 	}
 	return DefaultStopTimeout
+}
+
+// Warnings name what is allowed in b but likely not wanted.
+func Warnings(b *Bundle) []string {
+	var out []string
+	for _, w := range b.Workloads {
+		if w.Spec.Readiness != nil {
+			continue
+		}
+		for _, in := range b.Ingresses {
+			if slices.ContainsFunc(b.Services, func(s Named[ServiceSpec]) bool {
+				return s.Name == in.Spec.Service && s.Spec.Workload == w.Name
+			}) {
+				out = append(out, fmt.Sprintf("Workload %q is behind Ingress %q and has no readiness check: it gets requests as soon as its process runs, so some can fail during an update", w.Name, in.Name))
+				break
+			}
+		}
+	}
+	return out
 }
 
 // ServiceSpec is a private Service.
