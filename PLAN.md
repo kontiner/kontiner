@@ -26,11 +26,12 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 - Every limit is optional. A Box without one runs as it does today, and a volume without a size has no limit.
 - Boxes that move to the tenant `default` get no quota.
 - Only in a Box or tenant with a limit, a workload that sets none gets a default. It is not refused, so old manifests need no change.
+- A volume without a size, in a Box that gets a limit, is measured first. Its size becomes what it holds plus some room, for example 20%, or the default if that is larger. The master stores this size until the manifest names one.
+- If the volumes then exceed the limit, setting the limit is refused, and the message names the volumes. Nothing that runs is changed, so setting a limit never makes a running application fail to write.
 
 ### To decide
 
 - How much Btrfs quotas slow snapshots down. Measure this first: Kontiner leaves them off for that reason. Also decide whether to turn them on by default.
-- What happens to a volume without a size when its Box gets a limit, above all when it holds more than the default.
 - A limit on the files that an instance writes outside its volumes, for example 1 GiB.
 - Whether a volume can be made smaller. Allowing only growth is simpler and safer.
 
