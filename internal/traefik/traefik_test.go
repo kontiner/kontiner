@@ -132,3 +132,24 @@ func TestDynamic(t *testing.T) {
 		t.Error("missing generation accepted")
 	}
 }
+
+// Traefik refuses "routers": {}, and so would keep the last route after its
+// Ingress is gone.
+func TestDynamicWithoutRoutes(t *testing.T) {
+	raw, err := Dynamic(master.IngressConfig{Generation: 3}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct{ HTTP map[string]map[string]json.RawMessage }
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range d.HTTP {
+		if len(m) == 0 {
+			t.Errorf("%s is empty: %s", name, raw)
+		}
+	}
+	if gen, err := LoadedGeneration(d.HTTP["middlewares"][GenerationMiddleware]); err != nil || gen != 3 {
+		t.Errorf("generation %d %v", gen, err)
+	}
+}

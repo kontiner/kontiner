@@ -342,6 +342,13 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 			},
 		},
 	}
+	if len(routers) == 0 {
+		// Traefik refuses a configuration with an empty map, and would keep
+		// the routes that were just removed.
+		h := out["http"].(map[string]any)
+		delete(h, "routers")
+		delete(h, "services")
+	}
 	if len(cs) > 0 {
 		out["tls"] = map[string]any{"certificates": cs}
 	}
