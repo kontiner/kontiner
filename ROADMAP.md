@@ -16,7 +16,7 @@ What comes next, in order of priority. It is a direction, not a promise, and has
 
 ## Later
 
-- [Multi-tenancy](PLAN.md#multi-tenancy): tenants that own several Boxes, with their own access scope, quotas, and dedicated nodes
+- [Multi-tenancy](PLAN.md#multi-tenancy): tenants that own several Boxes, with their own access scope, quotas, and network rules
 - Resize recommendations for workloads
 
 ## Not planned

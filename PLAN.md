@@ -17,6 +17,8 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 - **Checked at apply.** The instances of a Box can run on several nodes, and the kernel can limit only what is on one. So the master adds up the CPU and memory limits at the largest number of replicas, and the sizes of the volumes, and refuses an apply that goes over. The message says what is needed and what is left.
 - **A volume has a size** in the manifest. The master counts it toward the Box, and the worker enforces it with a Btrfs quota, also after the volume moves to another node.
 - **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this.
+- **A volume can only grow.** An apply with a smaller size is refused.
+- **Files outside volumes** are limited per instance, 1 GiB unless the workload sets another value. They count toward the storage of the Box, for each replica.
 - **What counts** is all data that the volume refers to, also what it shares with a snapshot. Btrfs calls this referenced data.
 - **A warning at 85%** of a volume's size, before writes fail. The portal warns only about the disk of a node today.
 - **The limit of a tenant** covers all its Boxes together.
@@ -25,15 +27,13 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 
 - Every limit is optional. A Box without one runs as it does today, and a volume without a size has no limit.
 - Boxes that move to the tenant `default` get no quota.
-- Only in a Box or tenant with a limit, a workload that sets none gets a default. It is not refused, so old manifests need no change.
+- Only in a Box or tenant with a limit, a workload that sets none gets a default, also for the files outside its volumes. It is not refused, so old manifests need no change.
 - A volume without a size, in a Box that gets a limit, is measured first. Its size becomes what it holds plus some room, for example 20%, or the default if that is larger. The master stores this size until the manifest names one.
 - If the volumes then exceed the limit, setting the limit is refused, and the message names the volumes. Nothing that runs is changed, so setting a limit never makes a running application fail to write.
 
 ### To decide
 
 - How much Btrfs quotas slow snapshots down. Measure this first: Kontiner leaves them off for that reason. Also decide whether to turn them on by default.
-- A limit on the files that an instance writes outside its volumes, for example 1 GiB.
-- Whether a volume can be made smaller. Allowing only growth is simpler and safer.
 
 ## Multi-tenancy
 
@@ -50,22 +50,27 @@ The goal is a cluster on which someone can sell hosting to customers who do not 
 | Containers | A user namespace by default, no capabilities, `no_new_privs`, and a seccomp denylist |
 | Secrets | Encrypted by the master, and stored per Box |
 
-### What is missing
+### Design
 
-1. **Tenant.** An owner of Boxes, with its own identities and roles. Box names are unique in the whole cluster today, so two customers cannot both have a Box `web`. The tenant must be part of the names of Boxes, volumes, operations, logs, and Secrets, with a migration for existing clusters.
-2. **Quotas.** Limits per tenant on CPU, memory, disk, Boxes, instances, and operations, on top of the [limits per Box](#resource-limits-per-box), also while several rollouts run at once. The short overlap of old and new instances during a rollout does not count, but is limited. Lowering a quota stops nothing that runs.
-3. **Dedicated nodes.** Keep a customer's instances on that customer's nodes. The scheduler can match node labels, but a manifest cannot ask for it and nothing enforces it per Box.
-4. **Outbound network policy.** Choose per tenant what instances may reach outside their Box: the internet, the hosts, and the private network.
-5. **Hostnames and public ports.** Decide which tenant may use a hostname or a NodePort. Hostname conflicts are checked only within one Box today, so two Boxes can claim the same hostname.
-6. **Stronger isolation on shared nodes.** Containers use runc and share the kernel of the node, and all map to the same range of host user IDs. Give each tenant its own range, and evaluate gVisor or Kata Containers.
+1. **Names.** A Box is identified by its tenant and its name, such as `acme/web`. Users write only `web`: the tenant comes from their certificate, so manifests do not change. Volumes, operations, logs, Secrets, and DNS follow the same rule. Existing Boxes move to the tenant `default`. Today a Box name is unique in the whole cluster.
+2. **Roles,** beside the operator, who controls the whole cluster. A tenant admin does everything in the tenant's Boxes, with delete, `exec`, and Secrets. A tenant deployer deploys, rolls back, and reads logs. The Platform role, for a hosting platform on top of Kontiner, creates tenants, sets quotas, and acts for any tenant, but cannot touch nodes or system Boxes. Its actions are logged with the tenant.
+3. **Quotas.** Limits per tenant on CPU, memory, disk, Boxes, instances, and operations, on top of the [limits per Box](#resource-limits-per-box), also while several rollouts run at once. The short overlap of old and new instances during a rollout does not count, but is limited. Lowering a quota stops nothing that runs.
+4. **Network.** A Service cannot be shared with a Box of another tenant. Instances of a tenant may reach the internet, but not the nodes, private networks, cloud metadata addresses, or port 25. Only an operator can make an exception, per tenant.
+5. **Hostnames and public ports.** A hostname or NodePort has one owner. Hostname conflicts are checked only within one Box today, so two Boxes can claim the same hostname.
+6. **Shared nodes.** Tenants share the nodes. There are no nodes for a single tenant in this plan.
+
+### Risk of shared nodes
+
+Containers use runc and share the kernel of their node, and all map to the same range of host user IDs. A flaw in the kernel can let one tenant reach another. The plan accepts this for tenants who trust each other.
+
+The rule in [SECURITY.md](SECURITY.md#security-considerations) stays: do not run code of tenants who do not trust each other on the same node. Before Kontiner is offered for that, this needs a security review and a decision on more isolation, such as a range of user IDs for each tenant, gVisor, or Kata Containers.
 
 ### Order
 
-1. Tenant and quotas.
-2. Dedicated nodes and the outbound policy. From here, customers who do not trust each other can use one cluster, each on their own nodes. The control plane and Traefik stay shared, so this needs a security review first.
-3. Stronger isolation, only if customers must share nodes.
-
-Until then the rule in [SECURITY.md](SECURITY.md#security-considerations) holds: do not run code of tenants who do not trust each other on the same node.
+1. Names, with the migration of existing clusters.
+2. Roles.
+3. Network, hostnames, and ports.
+4. Quotas per tenant.
 
 ## Deploying from Git
 
