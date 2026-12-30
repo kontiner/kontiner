@@ -270,6 +270,7 @@ table bridge kontiner {
 	set box0 { ... }   # the same Box sets as above
 	chain forward {
 		type filter hook forward priority filter; policy accept;
+		meta ibrname != "kontiner0" accept                   # other bridges of the host
 		ether type ip6 drop                                  # no IPv6 between instances
 		ip saddr @box0 ip daddr @box0 accept
 		ip saddr @box1 ip daddr @box1 accept

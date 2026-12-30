@@ -152,7 +152,10 @@ s.close()
 	return nil
 }
 
-func TestLiveTwoWorkerIsolation(t *testing.T) {
+// liveNamespace reports whether t runs inside the user namespace that live
+// tests need. Outside it, it runs t again in one, or skips it.
+func liveNamespace(t *testing.T) bool {
+	t.Helper()
 	const innerEnv = "KONTINER_LIVE_ISO_INNER"
 	if os.Getenv(innerEnv) != "1" {
 		if _, err := exec.LookPath("unshare"); err != nil {
@@ -167,13 +170,20 @@ func TestLiveTwoWorkerIsolation(t *testing.T) {
 		if err := exec.Command("unshare", "-Urn", "--", "sh", "-c", "ip link set lo up && nft list tables").Run(); err != nil {
 			t.Skipf("unprivileged network namespace + nft unavailable: %v", err)
 		}
-		cmd := exec.Command("unshare", "-Ur", "--", os.Args[0], "-test.run", "^TestLiveTwoWorkerIsolation$", "-test.v", "-test.count=1")
+		cmd := exec.Command("unshare", "-Ur", "--", os.Args[0], "-test.run", "^"+t.Name()+"$", "-test.v", "-test.count=1")
 		cmd.Env = append(os.Environ(), innerEnv+"=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("live isolation test failed:\n%s\n%v", out, err)
+			t.Fatalf("live test failed:\n%s\n%v", out, err)
 		}
 		t.Log(string(out))
+		return false
+	}
+	return true
+}
+
+func TestLiveTwoWorkerIsolation(t *testing.T) {
+	if !liveNamespace(t) {
 		return
 	}
 
@@ -389,4 +399,54 @@ func TestLiveTwoWorkerIsolation(t *testing.T) {
 		t.Fatal("FINDING 2: portal-same reached other-2 (reused prom-remote IP) with stale plan on wA")
 	}
 	t.Log("ALL LIVE TWO-WORKER ISOLATION CHECKS PASSED")
+}
+
+// The host of a worker can have other bridges, such as those of Docker or
+// Incus. Their traffic is not filtered, also with addresses like those of
+// instances, while instances on the worker's own bridge stay isolated.
+func TestLiveOtherBridge(t *testing.T) {
+	if !liveNamespace(t) {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	host := spawnNetNS(t)
+	n, err := New(ctx, Options{Dir: t.TempDir(), HookBinary: "/bin/true", Runner: nsRunner{pid: host},
+		ListenDNS: func(string) (net.PacketConn, error) { return net.ListenPacket("udp4", "127.0.0.1:0") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Apply(ctx, Plan{ClusterCIDR: "10.88.0.0/16", Subnet: "10.88.1.0/24",
+		Boxes: map[string][]string{"one": {"10.88.1.21"}, "two": {"10.88.1.22"}}}); err != nil {
+		t.Fatal(err)
+	}
+	mustRunInNS(t, host, "ip", "link", "add", "other0", "type", "bridge")
+	mustRunInNS(t, host, "ip", "link", "set", "other0", "up")
+	// plug gives a new namespace 10.88.1.ip and fd00::ip on bridge.
+	plug := func(bridge string, ip int) int {
+		pid := spawnNetNS(t)
+		port, peer := fmt.Sprintf("port%d", ip), fmt.Sprintf("peer%d", ip)
+		mustRunInNS(t, host, "ip", "link", "add", port, "type", "veth", "peer", "name", peer)
+		mustRunInNS(t, host, "ip", "link", "set", port, "master", bridge, "up")
+		mustRunInNS(t, host, "ip", "link", "set", peer, "netns", strconv.Itoa(pid))
+		mustRunInNS(t, pid, "ip", "addr", "add", fmt.Sprintf("10.88.1.%d/24", ip), "dev", peer)
+		mustRunInNS(t, pid, "ip", "-6", "addr", "add", fmt.Sprintf("fd00::%d/64", ip), "dev", peer, "nodad")
+		mustRunInNS(t, pid, "ip", "link", "set", peer, "up")
+		return pid
+	}
+	other := plug("other0", 11)
+	plug("other0", 12)
+	inst := plug(Bridge, 21)
+	plug(Bridge, 22)
+	ping := func(pid int, ip string) error { return runInNS(pid, "ping", "-c1", "-W1", ip) }
+	for _, ip := range []string{"10.88.1.12", "fd00::12"} {
+		if err := ping(other, ip); err != nil {
+			t.Errorf("another bridge is filtered: %v", err)
+		}
+	}
+	for _, ip := range []string{"10.88.1.22", "fd00::22"} {
+		if ping(inst, ip) == nil {
+			t.Errorf("an instance reaches %s in another Box", ip)
+		}
+	}
 }
