@@ -1008,8 +1008,8 @@ func validateCronJob(c Named[CronJobSpec], members map[string]bool, p *problems)
 	if len(j.Volumes) > 0 {
 		p.add(at, "job.volumes are not supported yet: a volume has a single writer, its Workload")
 	}
-	if j.Readiness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" {
-		p.add(at, "job takes no readiness, init, scaling, rollout, or progressDeadline")
+	if j.Readiness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" {
+		p.add(at, "job takes no readiness, init, scaling, rollout, progressDeadline, or whenNodeLost")
 	}
 	j.Replicas = 1
 	checkWorkload(at+" job", j, members, p)

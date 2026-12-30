@@ -323,6 +323,8 @@ func TestWhenNodeLost(t *testing.T) {
 			t.Errorf("%q: %v, want %v", extra, got, want)
 		}
 	}
+	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    whenNodeLost: wait\n    image:", 1)
+	expectProblem(t, "in a CronJob", job, "takes no readiness")
 	expectProblem(t, "unknown value", box(m)+workload("web", "  whenNodeLost: never\n"), "whenNodeLost must be replace or wait")
 	expectProblem(t, "with volumes", box(m+"    - {kind: Volume, name: data}\n")+strings.Replace(workload("web", "  volumes: [{name: data, mountPath: /d}]\n  whenNodeLost: replace\n"), "replicas: 2", "replicas: 1", 1), "does not apply to a workload with volumes")
 }
