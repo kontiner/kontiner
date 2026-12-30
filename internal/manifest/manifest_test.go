@@ -199,6 +199,61 @@ func TestRolloutPolicy(t *testing.T) {
 	expectProblem(t, "stateful rollout", box(m+"    - {kind: Volume, name: data}\n")+strings.Replace(workload("web", "  volumes: [{name: data, mountPath: /d}]\n  rollout: {maxSurge: 1}\n"), "replicas: 2", "replicas: 1", 1), "do not apply")
 }
 
+func TestStopTimeout(t *testing.T) {
+	m := "    - {kind: Workload, name: web}\n"
+	for extra, want := range map[string]time.Duration{
+		"":                       DefaultStopTimeout,
+		"  stopTimeout: 1s\n":    time.Second,
+		"  stopTimeout: 1m30s\n": 90 * time.Second,
+		"  stopTimeout: 10m\n  progressDeadline: 11m\n": MaxStopTimeout,
+	} {
+		b, err := Parse(strings.NewReader(box(m) + workload("web", extra)))
+		if err != nil {
+			t.Errorf("%q: %v", extra, err)
+		} else if got := b.Workloads[0].Spec.StopTime(); got != want {
+			t.Errorf("%q: %s, want %s", extra, got, want)
+		}
+	}
+	for _, d := range []string{"0s", "500ms", "-5s", "11m", "30", "soon"} {
+		expectProblem(t, d, box(m)+workload("web", "  stopTimeout: "+d+"\n  progressDeadline: 1h\n"), "stopTimeout must be a duration between 1s and 10m")
+	}
+	expectProblem(t, "default deadline", box(m)+workload("web", "  stopTimeout: 10m\n"), "stopTimeout must be shorter than progressDeadline (10m0s)")
+	expectProblem(t, "own deadline", box(m)+workload("web", "  stopTimeout: 1m\n  progressDeadline: 1m\n"), "stopTimeout must be shorter than progressDeadline (1m0s)")
+}
+
+func TestWarnings(t *testing.T) {
+	const ready = "  readiness: {path: /ready, port: 8080}\n"
+	doc := func(kind, name, spec string) string {
+		return "---\n" + head + "kind: " + kind + "\nmetadata: {name: " + name + "}\nspec: " + spec + "\n"
+	}
+	service := doc("Service", "front", "{workload: web, protocol: http, port: 80, targetPort: 8080}")
+	ingress := func(name string) string {
+		return doc("Ingress", name, "{host: "+name+".lab.example, path: /, service: front, tlsRef: tls}")
+	}
+	base := "    - {kind: Workload, name: web}\n    - {kind: Service, name: front}\n"
+	one := base + "    - {kind: Ingress, name: a}\n"
+	for name, c := range map[string]struct {
+		doc  string
+		want int
+	}{
+		"no readiness check": {box(one) + workload("web", "") + service + ingress("a"), 1},
+		"readiness check":    {box(one) + workload("web", ready) + service + ingress("a"), 0},
+		"no Ingress":         {box(base) + workload("web", "") + service, 0},
+		"two Ingresses":      {box(one+"    - {kind: Ingress, name: b}\n") + workload("web", "") + service + ingress("a") + ingress("b"), 1},
+		"another workload":   {box(one+"    - {kind: Workload, name: job}\n") + workload("web", ready) + workload("job", "") + service + ingress("a"), 0},
+	} {
+		b, err := Parse(strings.NewReader(c.doc))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		got := Warnings(b)
+		if len(got) != c.want || c.want > 0 && !strings.Contains(got[0], `Workload "web" is behind Ingress "a"`) {
+			t.Errorf("%s: %q, want %d", name, got, c.want)
+		}
+	}
+}
+
 func cronJob(name, extra string) string {
 	return "---\n" + head + "kind: CronJob\nmetadata: {name: " + name + "}\nspec:\n  schedule: \"0 2 * * *\"\n" + extra +
 		"  job:\n    image: registry.lab.example/backup:1\n    command: [/bin/sh, -c, \"echo backup\"]\n" +

@@ -158,7 +158,7 @@ func (m *Master) newDrainSim(name string, now time.Time) (*drainSim, error) {
 	}
 	kv := simKV{MemKV: store.NewMemKV(), base: m.KV}
 	s := &drainSim{real: m, node: node, now: now, before: all, start: withAllocations(list, all),
-		m: &Master{KV: kv, Nodes: cluster.NewNodeRegistry(kv), Version: m.Version}}
+		m: &Master{KV: kv, Nodes: cluster.NewNodeRegistry(kv), Version: m.Version, simulated: true}}
 	for _, n := range list {
 		if n.Name == name {
 			n.Draining = true
@@ -178,6 +178,7 @@ func (m *Master) newDrainSim(name string, now time.Time) (*drainSim, error) {
 	rest := map[string]cluster.Resources{}
 	for _, a := range all {
 		if names[a.Box] && a.Job == "" {
+			a.Stop = a.retiring()
 			if err := s.m.putAssignment(a, 0); err != nil {
 				return nil, err
 			}

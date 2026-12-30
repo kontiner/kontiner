@@ -113,6 +113,9 @@ func runApply(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return deploy.ExitInvalid
 	}
+	for _, w := range manifest.Warnings(b) {
+		fmt.Fprintln(stderr, "warning:", w)
+	}
 	c, code := connect(o, stderr)
 	if c == nil {
 		return code

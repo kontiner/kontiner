@@ -47,6 +47,9 @@ type Assignment struct {
 	// instance): converge treats it as outdated, so a replacement is placed
 	// and made ready before it is stopped, as in a rolling update.
 	Replace bool `json:"replace,omitempty"`
+	// Retire, when set, says that the instance stops once the ingress
+	// controller no longer sends it requests.
+	Retire *Retirement `json:"retire,omitempty"`
 	// Awaiting marks an instance that a migration has reserved room for, and
 	// whose volumes are still on the way: its worker is not told of it yet.
 	Awaiting bool `json:"awaiting,omitempty"`
@@ -388,6 +391,9 @@ func transient(err error) bool {
 // instances failed outside an operation.
 func (m *Master) reconcileCluster(now time.Time) error {
 	var errs []error
+	if err := m.finishRetiring(now); err != nil {
+		errs = append(errs, err)
+	}
 	if err := m.reconcileCronJobs(now); err != nil {
 		errs = append(errs, fmt.Errorf("cronjobs: %w", err))
 	}
@@ -421,6 +427,9 @@ func (m *Master) ReconcileBox(box string, now time.Time) (more bool, err error) 
 	}
 	if op.Phase.Terminal() || !boxOperation(op.Type) {
 		return false, nil
+	}
+	if err := m.finishRetiring(now); err != nil {
+		return true, err
 	}
 	// Forget what has stopped now: it holds room the rollout is waiting for.
 	if err := m.collect(); err != nil {
@@ -688,7 +697,7 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 	}
 	for id, a := range all {
 		if a.Box == rec.Name && a.Job == "" && !wanted[a.Workload] {
-			if err := m.stop(a, revs[id]); err != nil {
+			if err := m.retire(a, revs[id], nodes, now); err != nil {
 				return nil, "", false, err
 			}
 		}
@@ -783,14 +792,17 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 	want := w.Spec.Replicas
 	systemOnly := systemPlacement(rec.Name, list)
 	var cur, old []Assignment
-	stopping := 0
+	stopping, leaving := 0, ""
 	for _, a := range all {
 		if a.Box != rec.Name || a.Workload != w.Name || a.Job != "" {
 			continue
 		}
 		switch {
-		case a.Stop:
+		case a.retiring():
 			stopping++
+			if !a.Stop {
+				leaving = a.InstanceID
+			}
 		case currentFor(a, w) && !a.Replace && a.APIAccess == rec.apiAccessFor(w.Name) &&
 			(len(a.Volumes) != 0 || (nodes[a.Node].SystemWorker == systemOnly && !evicting(nodes[a.Node]))):
 			// A stateless instance on a draining or fenced node is replaced
@@ -844,7 +856,10 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 			break
 		}
 	}
-	stop := func(a Assignment) error { stopping++; return m.stop(a, revs[a.InstanceID]) }
+	if leaving != "" {
+		mem.Reason += "; waiting for the ingress controller to stop using " + leaving
+	}
+	stop := func(a Assignment) error { stopping++; return m.retire(a, revs[a.InstanceID], nodes, now) }
 
 	// Surplus of this revision: stop the not-ready ones first.
 	if len(cur) > want {

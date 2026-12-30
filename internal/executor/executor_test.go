@@ -309,6 +309,30 @@ while :; do sleep 0.05; done
 	}
 }
 
+// A Workload's stopTimeout replaces the default of the worker, which would
+// kill this process before it is done.
+func TestStopTimeoutOfWorkload(t *testing.T) {
+	h := newHarness(t)
+	e := h.executor(&scriptImage{script: "trap 'sleep 0.8; echo finished; exit 0' TERM\nwhile :; do sleep 0.05; done\n"})
+	for id, c := range map[string]struct{ timeout, signal string }{"patient-1": {"30s", ""}, "default-1": {"", "SIGKILL"}} {
+		if err := e.Start(context.Background(), assignment(id, func(a *master.Assignment) { a.Spec.StopTimeout = c.timeout })); err != nil {
+			t.Fatal(err)
+		}
+		waitPhase(t, e, id, instance.PhaseReady)
+		_ = e.Stop(context.Background(), id)
+		st := waitPhase(t, e, id, instance.PhaseStopped)
+		if st.Exit == nil || st.Exit.Signal != c.signal {
+			t.Errorf("%s: exit = %+v, want signal %q", id, st.Exit, c.signal)
+		}
+		if l := h.logs(id); strings.Contains(l, "stdout: finished") != (c.signal == "") {
+			t.Errorf("%s logs:\n%s", id, l)
+		}
+	}
+	if !strings.Contains(h.logs("patient-1"), "SIGKILL after 30s") {
+		t.Error("the event does not name the timeout of the workload")
+	}
+}
+
 func TestStopKillsAfterGrace(t *testing.T) {
 	h := newHarness(t)
 	e := h.executor(&scriptImage{script: "trap '' TERM\nwhile :; do sleep 0.05; done\n"})

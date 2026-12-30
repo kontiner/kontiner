@@ -51,7 +51,7 @@ func (m *Master) repairBoxes(now time.Time) error {
 	}
 	failed := map[string][]Assignment{}
 	for _, a := range all {
-		if a.Stop || a.Job != "" {
+		if a.retiring() || a.Job != "" {
 			continue
 		}
 		if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {

@@ -75,6 +75,7 @@ func (f Firewall) key() string { return Ruleset(f) }
 //   - an instance reaches only instances of its own Box: on this worker
 //     (the bridge table filters frames between bridge ports) and on others
 //     (the inet table filters routed packets);
+//   - other bridges of this host, such as Docker's, are not filtered;
 //   - the ingress controller's instances reach the Ingress backends, on
 //     their ports only (and the backends send only replies to those
 //     connections);
@@ -177,11 +178,12 @@ delete table bridge kontiner
 table bridge kontiner {
 %[5]s	chain forward {
 		type filter hook forward priority filter; policy accept;
+		meta ibrname != "%[9]s" accept
 		ether type ip6 drop
 %[6]s		ip saddr %[1]s ip daddr %[1]s drop
 	}
 }
-`, c, f.Subnet, ProxyMark, elements, sets.String(), sameBox.String(), Tunnel, kernel)
+`, c, f.Subnet, ProxyMark, elements, sets.String(), sameBox.String(), Tunnel, kernel, Bridge)
 }
 
 // sharedAccess lists the firewall elements of the shared Services: open

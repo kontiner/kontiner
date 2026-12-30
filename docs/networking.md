@@ -35,7 +35,7 @@ To connect two applications, put them in one Box, [share a Service](#sharing-a-s
 
 Instances can still reach outside networks (for example for downloads) through masquerading on the worker.
 
-These rules are installed as two nftables tables that are replaced whole (atomically) whenever Box membership changes: `bridge kontiner` filters traffic between instances on the same worker (across the bridge), and `inet kontiner` filters traffic between workers and from the host. Each Box has its own address set. A new instance joins its Box's set before its process starts and leaves it when it stops. On other workers, a new instance becomes reachable once that worker receives the next network plan from the master (a few seconds). IPv6 between instances is blocked. On hosts running Docker, the agent adds an exception for `10.88.0.0/16` in the `DOCKER-USER` chain, because Docker's `FORWARD DROP` policy would otherwise block instance traffic. Isolation is still decided by the `kontiner` tables.
+These rules are installed as two nftables tables that are replaced whole (atomically) whenever Box membership changes: `bridge kontiner` filters traffic between instances on the same worker (across the bridge), and `inet kontiner` filters traffic between workers and from the host. Each Box has its own address set. A new instance joins its Box's set before its process starts and leaves it when it stops. On other workers, a new instance becomes reachable once that worker receives the next network plan from the master (a few seconds). IPv6 between instances is blocked. Traffic within other bridges of the host, such as those of Docker or Incus, is not filtered by the bridge table. On hosts running Docker, the agent adds an exception for `10.88.0.0/16` in the `DOCKER-USER` chain, because Docker's `FORWARD DROP` policy would otherwise block instance traffic. Isolation is still decided by the `kontiner` tables.
 
 ### Between workers
 
@@ -323,7 +323,7 @@ Boxes are isolated from each other on the instance network. Besides [shared Serv
 
 ### Configuration acknowledgement
 
-Every route change raises a generation number. The agent on the worker running Traefik reads from Traefik's API which generation is active, then acknowledges it to the master. A Box rollout with a new Ingress is `Succeeded` once the generation that routes that Ingress is active in Traefik.
+Every route change raises a generation number. The agent on the worker running Traefik reads from Traefik's API which generation is active, then acknowledges it to the master. A Box rollout with a new Ingress is `Succeeded` once the generation that routes that Ingress is active in Traefik. An instance that is to stop also waits for this, for at most 15 seconds: see [rollouts](deploy-box.md). Until it stops, the firewall still lets Traefik reach it.
 
 ## During a move
 

@@ -73,7 +73,7 @@ func (m *Master) ReplaceInstance(id, idempotencyKey, caller string) (ApplyResult
 		} else if moving && a.Job == "" {
 			return ApplyResult{}, fmt.Errorf("%w: an instance of Box %s is being migrated", ErrNotReplaceable, a.Box)
 		}
-		if a.Stop {
+		if a.retiring() {
 			return ApplyResult{}, fmt.Errorf("%w: %s is already stopping", ErrNotReplaceable, id)
 		}
 		if a.Job != "" {

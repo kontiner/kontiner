@@ -157,7 +157,9 @@ func TestRuleset(t *testing.T) {
 		"ip saddr @box0 ip daddr @box0 accept\n\t\tip saddr @box1 ip daddr @box1 accept\n\t\tip daddr 10.88.0.0/16 drop",
 		"ip saddr @box1 ip daddr @box1 accept\n\t\tip saddr 10.88.0.0/16 ip daddr 10.88.0.0/16 drop",
 		"ip saddr @peers ip daddr 10.88.1.0/24 accept",
-		"ether type ip6 drop", // no IPv6 between instances, not even link-local
+		// Other bridges of the host are left alone, before any drop. No
+		// IPv6 between instances, not even link-local.
+		"meta ibrname != \"kontiner0\" accept\n\t\tether type ip6 drop",
 		"meta mark 19278 ip daddr 10.88.0.0/16 accept",
 		"ip saddr 10.88.0.0/16 ip daddr != 10.88.0.0/16 masquerade",
 		// The tunnel takes packets only from workers, and only for instances.

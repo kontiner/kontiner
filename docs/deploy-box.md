@@ -306,6 +306,16 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
   - Ready instances never drop below `replicas - maxUnavailable`. Instances that are stopping or not ready yet count as unavailable.
   - With the defaults, if there is not enough capacity to surge, the rollout **waits** and fails at the deadline with the reason "no capacity to surge". Instances are not taken down.
   - `maxUnavailable: 1` allows replacing one at a time without surge room. On a single-replica workload, that means downtime.
+- **Behind an Ingress, an instance stops only when Traefik no longer uses it.** The master first takes it out of the routes and the Service, while it keeps running, and stops it once Traefik has confirmed. That takes up to about 7 seconds for each step of a rollout. It holds for every planned stop: an update, restart, rollback, drain, fewer replicas, `kt delete instance`, and moving an instance without volumes. If Traefik does not confirm within 15 seconds, the instance is stopped anyway, and the operation says that requests may fail with 502. Without an Ingress there is no wait.
+- **Time to stop.** An instance gets SIGTERM, and SIGKILL if it still runs after `stopTimeout`. Set it longer when requests or jobs take longer than the default of 10 seconds:
+  ```yaml
+  spec:
+    stopTimeout: 60s   # default 10s, 1s–10m, shorter than progressDeadline
+  ```
+  - The process must handle SIGTERM: take no new work, finish what it has, and exit. Traefik can still reach the instance until its process has ended.
+  - A rollout waits for old instances to stop, one step after another, and that counts toward `progressDeadline`. Allow for it with many replicas.
+  - Changing `stopTimeout` replaces the instances. The old ones still stop with the value they were started with.
+- **Set a readiness check behind an Ingress.** Without one, an instance counts as ready once its process runs, so it can get requests before it can answer them. `kt apply` prints a warning about this, and applies the Box anyway.
 - **Workloads with volumes (single writer).** The old instance is stopped first. The new instance is scheduled to the node that owns the volume only after there is **proof**: the worker reports `Stopped` with the volume unmounted, or proof of stop accepted at unfence covers the instance and its volume. A fenced flag or a lost node alone is **not** proof.
 - **Instances with the same spec are kept.** An instance whose Workload spec is identical to the target counts as current, whatever revision created it. An apply that only changes a Service/Ingress, or a rollback to what is already running, restarts nothing.
 - **Failure and abort restore.** Causes of failure: a target-revision instance is `Failed`, a replica cannot be scheduled with no way forward, or the deadline passes. On failure or abort, the controller converges the Box back to the **last successful revision** with the same rules, including restarting old instances that were stopped. The operation then ends `Failed`/`Aborted` with a reason, for example "…; restored revision 2 (last successful)". Without an earlier successful revision, the Box's instances are stopped.

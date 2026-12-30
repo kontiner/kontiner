@@ -157,7 +157,7 @@ type snapshot struct {
 
 // trafficIP is the address names and Services send traffic for a to, or "".
 func (s snapshot) trafficIP(a Assignment) string {
-	if s.withdrawn[a.InstanceID] {
+	if a.Retire != nil || s.withdrawn[a.InstanceID] {
 		return ""
 	}
 	return instanceIP(a, s.nodes)
@@ -376,7 +376,7 @@ func (m *Master) ListInstances() ([]InstanceSummary, error) {
 	now := time.Now()
 	for _, a := range s.all {
 		is := InstanceSummary{ID: a.InstanceID, Box: a.Box, Workload: a.Workload, Revision: a.RevisionNum, Node: a.Node,
-			Phase: "Assigned", Ready: ready(a, s.nodes), Stopping: a.Stop && !a.Keep, CreatedAt: a.CreatedAt, Usage: usage(a, s.nodes, now)}
+			Phase: "Assigned", Ready: ready(a, s.nodes), Stopping: a.retiring() && !a.Keep, CreatedAt: a.CreatedAt, Usage: usage(a, s.nodes, now)}
 		if st := trusted(a, s.nodes); st != nil {
 			is.Phase, _ = shownPhase(a, st, finished)
 			is.IP = st.IP

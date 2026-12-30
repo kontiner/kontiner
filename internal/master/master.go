@@ -71,6 +71,9 @@ type Master struct {
 	// silentNodes compares heartbeats with (nil: time.Now).
 	started time.Time
 	clock   func() time.Time
+	// simulated: this is a copy that a preview tries things on. No ingress
+	// controller reads its routes.
+	simulated bool
 }
 
 // notify tells the running Controller, if any, that box needs work.

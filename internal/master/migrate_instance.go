@@ -295,7 +295,7 @@ func (m *Master) candidate(id string, now time.Time) (c candidate, blocked strin
 	if a.Job != "" {
 		return c, "it is a run of a CronJob", nil
 	}
-	if a.Stop || a.Awaiting {
+	if a.retiring() || a.Awaiting {
 		return c, "it is not running", nil
 	}
 	if c.rec, err = m.GetBox(a.Box); errors.Is(err, store.ErrNotFound) {
@@ -818,7 +818,7 @@ func (m *Master) migrateStep(op operation.Operation, mg Migration, now time.Time
 
 	case StageRetire:
 		if sourceThere && !late {
-			return nil, "", m.stop(source, revs[mg.Instance])
+			return nil, "", m.retire(source, revs[mg.Instance], nodes, now)
 		}
 		return end(operation.Succeeded, "")
 
@@ -994,7 +994,7 @@ func (m *Master) placeLike(mg Migration, id, node string, newer uint64, awaiting
 	}
 	a := *mg.Source
 	a.InstanceID, a.Node, a.PlacementGeneration, a.PlacedEpoch, a.CreatedAt = id, node, gen, n.FenceEpoch, time.Now().UTC()
-	a.Status, a.Stop, a.Replace, a.OOMRecorded, a.Awaiting, a.VolumeGenerations = nil, false, false, false, awaiting, nil
+	a.Status, a.Stop, a.Retire, a.Replace, a.OOMRecorded, a.Awaiting, a.VolumeGenerations = nil, false, nil, false, false, awaiting, nil
 	for _, v := range mg.Volumes {
 		if a.VolumeGenerations == nil {
 			a.VolumeGenerations = map[string]uint64{}

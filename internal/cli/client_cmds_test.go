@@ -162,6 +162,42 @@ func TestApplyWaitContract(t *testing.T) {
 	}
 }
 
+// The warning goes to stderr and does not stop the apply.
+func TestApplyWarnsWithoutReadiness(t *testing.T) {
+	e := startAPI(t)
+	if code, out, stderr := run("context", "add", "lab", "--server", e.url, "--credentials", e.creds); code != 0 {
+		t.Fatalf("context add: %d %s %s", code, out, stderr)
+	}
+	const head = "---\napiVersion: kontiner.io/v1alpha1\nkind: "
+	doc := head + `Box
+metadata: {name: site}
+spec:
+  members: [{kind: Workload, name: web}, {kind: Service, name: web}, {kind: Ingress, name: web}]
+` + head + `Workload
+metadata: {name: web}
+spec:
+  image: registry.lab.example/web:1
+  replicas: 1
+  resources: {requests: {cpu: 100m, memory: 64Mi}}
+` + head + `Service
+metadata: {name: web}
+spec: {workload: web, protocol: http, port: 80, targetPort: 8080}
+` + head + `Ingress
+metadata: {name: web}
+spec: {host: web.lab.example, path: /, service: web, tlsRef: tls}
+`
+	file := filepath.Join(e.dir, "site.yaml")
+	os.WriteFile(file, []byte(doc), 0o644)
+	code, out, stderr := run("apply", "-f", file, "--dry-run")
+	if code != 0 || !strings.Contains(stderr, `warning: Workload "web" is behind Ingress "web"`) || strings.Contains(out, "warning") {
+		t.Errorf("no readiness check: %d %q %q", code, out, stderr)
+	}
+	os.WriteFile(file, []byte(strings.Replace(doc, "  replicas: 1\n", "  replicas: 1\n  readiness: {path: /, port: 8080}\n", 1)), 0o644)
+	if code, _, stderr := run("apply", "-f", file, "--dry-run"); code != 0 || strings.Contains(stderr, "warning") {
+		t.Errorf("readiness check: %d %q", code, stderr)
+	}
+}
+
 func TestApplyRejectsHTTP(t *testing.T) {
 	e := startAPI(t)
 	code, _, stderr := run("apply", "-f", filepath.Join(e.dir, "web.yaml"), "--server", "http://127.0.0.1:1",
