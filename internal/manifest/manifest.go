@@ -169,7 +169,7 @@ type ConfigEnvRef struct {
 // MaxConfigRefs bounds the Config references of one workload.
 const MaxConfigRefs = 16
 
-// Probe is an HTTP readiness probe.
+// Probe is an HTTP check: a GET that answers 2xx or 3xx passes.
 type Probe struct {
 	Path string `yaml:"path" json:"path"`
 	Port int    `yaml:"port" json:"port"`
@@ -318,10 +318,14 @@ type WorkloadSpec struct {
 	// them when it recorded the revision: a changed Secret changes the spec
 	// and rolls the workload out. Never written in a manifest.
 	SecretVersions map[string]string `yaml:"-" json:"secretVersions,omitempty"`
-	Readiness      *Probe            `yaml:"readiness,omitempty" json:"readiness,omitempty"`
-	Init           *Init             `yaml:"init,omitempty" json:"init,omitempty"`
-	Scaling        Scaling           `yaml:"scaling" json:"scaling"`
-	Rollout        Rollout           `yaml:"rollout,omitempty" json:"rollout,omitempty"`
+	// Readiness says whether an instance gets traffic, for as long as it runs.
+	Readiness *Probe `yaml:"readiness,omitempty" json:"readiness,omitempty"`
+	// Liveness says whether an instance still works. One that fails it
+	// several times in a row is stopped and replaced.
+	Liveness *Probe  `yaml:"liveness,omitempty" json:"liveness,omitempty"`
+	Init     *Init   `yaml:"init,omitempty" json:"init,omitempty"`
+	Scaling  Scaling `yaml:"scaling" json:"scaling"`
+	Rollout  Rollout `yaml:"rollout,omitempty" json:"rollout,omitempty"`
 	// ProgressDeadline fails a rollout that has not converged in this long
 	// (default 10m).
 	ProgressDeadline string `yaml:"progressDeadline,omitempty" json:"progressDeadline,omitempty"`
@@ -1008,8 +1012,8 @@ func validateCronJob(c Named[CronJobSpec], members map[string]bool, p *problems)
 	if len(j.Volumes) > 0 {
 		p.add(at, "job.volumes are not supported yet: a volume has a single writer, its Workload")
 	}
-	if j.Readiness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" {
-		p.add(at, "job takes no readiness, init, scaling, rollout, progressDeadline, or whenNodeLost")
+	if j.Readiness != nil || j.Liveness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" {
+		p.add(at, "job takes no readiness, liveness, init, scaling, rollout, progressDeadline, or whenNodeLost")
 	}
 	j.Replicas = 1
 	checkWorkload(at+" job", j, members, p)
@@ -1217,6 +1221,11 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 	if r := s.Readiness; r != nil {
 		if !strings.HasPrefix(r.Path, "/") || !port(r.Port) {
 			p.add(at, "readiness needs an absolute path and a port 1-65535")
+		}
+	}
+	if l := s.Liveness; l != nil {
+		if !strings.HasPrefix(l.Path, "/") || !port(l.Port) {
+			p.add(at, "liveness needs an absolute path and a port 1-65535")
 		}
 	}
 	if in := s.Init; in != nil && in.Timeout != "" {

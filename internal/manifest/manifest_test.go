@@ -324,7 +324,22 @@ func TestWhenNodeLost(t *testing.T) {
 		}
 	}
 	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    whenNodeLost: wait\n    image:", 1)
-	expectProblem(t, "in a CronJob", job, "takes no readiness")
+	expectProblem(t, "in a CronJob", job, "job takes no")
 	expectProblem(t, "unknown value", box(m)+workload("web", "  whenNodeLost: never\n"), "whenNodeLost must be replace or wait")
 	expectProblem(t, "with volumes", box(m+"    - {kind: Volume, name: data}\n")+strings.Replace(workload("web", "  volumes: [{name: data, mountPath: /d}]\n  whenNodeLost: replace\n"), "replicas: 2", "replicas: 1", 1), "does not apply to a workload with volumes")
+}
+
+func TestLiveness(t *testing.T) {
+	m := "    - {kind: Workload, name: web}\n"
+	b, err := Parse(strings.NewReader(box(m) + workload("web", "  liveness: {path: /live, port: 8080}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := b.Workloads[0].Spec.Liveness; l == nil || *l != (Probe{Path: "/live", Port: 8080}) {
+		t.Errorf("%+v", l)
+	}
+	expectProblem(t, "path", box(m)+workload("web", "  liveness: {path: live, port: 8080}\n"), "liveness needs an absolute path")
+	expectProblem(t, "port", box(m)+workload("web", "  liveness: {path: /live}\n"), "liveness needs an absolute path")
+	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    liveness: {path: /live, port: 80}\n    image:", 1)
+	expectProblem(t, "in a CronJob", job, "job takes no")
 }

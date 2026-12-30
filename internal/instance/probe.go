@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// HTTPGet describes an HTTP readiness check.
+// HTTPGet describes an HTTP readiness or liveness check.
 type HTTPGet struct {
 	Host string // defaults to 127.0.0.1
 	Port int
@@ -52,7 +52,7 @@ func (p HTTPProber) Probe(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		return fmt.Errorf("readiness probe returned HTTP %d", resp.StatusCode)
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
