@@ -112,6 +112,9 @@ func TestDynamic(t *testing.T) {
 	if _, ok := r["blog_api-tls"]; ok {
 		t.Error("a host without a certificate got an HTTPS router")
 	}
+	if m := r["shop_web-tls"].Middlewares; len(m) != 1 || m[0] != "kontiner-retry" || d.HTTP.Middlewares[m[0]] == nil {
+		t.Errorf("a route with two instances does not try the other one: %v", m)
+	}
 	if s := d.HTTP.Services["shop_web"].LoadBalancer.Servers; len(s) != 2 || s[0].URL != "http://10.88.1.2:8080" {
 		t.Errorf("servers %+v", s)
 	}

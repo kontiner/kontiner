@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -50,6 +51,15 @@ const (
 const (
 	DefaultHTTPPort  = 80
 	DefaultHTTPSPort = 443
+)
+
+// DialTimeout is how long Traefik tries to connect to an instance.
+const DialTimeout = 2 * time.Second
+
+// Names in the dynamic configuration.
+const (
+	transport = "kontiner"
+	retry     = "kontiner-retry"
 )
 
 // Service names of the host ports.
@@ -253,13 +263,21 @@ func HostPorts(b manifest.Bundle) (httpPort, httpsPort int) {
 // configuration (JSON, for the HTTP provider). Every Ingress becomes a
 // router on the web entry point; one with a certificate also gets a router
 // on websecure, and its web router redirects there.
+//
+// While a node is gone, until the master takes its instances out of the
+// routes, a request that cannot connect within DialTimeout goes to the next
+// instance. Traefik sends a request again only when it could not connect, so
+// an application never gets it twice. Its passive health check is not used: it
+// counts every 5xx answer of the application as a failure, so an application
+// with an error could lose all its instances at once.
 func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 	type server struct {
 		URL string `json:"url"`
 	}
 	type service struct {
 		LoadBalancer struct {
-			Servers []server `json:"servers"`
+			Servers          []server `json:"servers"`
+			ServersTransport string   `json:"serversTransport"`
 		} `json:"loadBalancer"`
 	}
 	type router struct {
@@ -286,15 +304,20 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 		for _, b := range r.Backends {
 			svc.LoadBalancer.Servers = append(svc.LoadBalancer.Servers, server{URL: "http://" + b.Address})
 		}
+		svc.LoadBalancer.ServersTransport = transport
 		services[name] = svc
+		var again []string
+		if len(r.Backends) > 1 {
+			again = []string{retry}
+		}
 		rule := "Host(`" + r.Host + "`)"
 		if r.Path != "" && r.Path != "/" {
 			rule += " && PathPrefix(`" + r.Path + "`)"
 		}
-		web := router{EntryPoints: []string{"web"}, Rule: rule, Service: name}
+		web := router{EntryPoints: []string{"web"}, Rule: rule, Service: name, Middlewares: again}
 		if withTLS[r.Host] {
 			web.Middlewares = []string{"kontiner-https"}
-			routers[name+"-tls"] = router{EntryPoints: []string{"websecure"}, Rule: rule, Service: name, TLS: &struct{}{}}
+			routers[name+"-tls"] = router{EntryPoints: []string{"websecure"}, Rule: rule, Service: name, Middlewares: again, TLS: &struct{}{}}
 		}
 		routers[name] = web
 	}
@@ -308,9 +331,13 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 		"http": map[string]any{
 			"routers":  routers,
 			"services": services,
+			"serversTransports": map[string]any{
+				transport: map[string]any{"forwardingTimeouts": map[string]string{"dialTimeout": DialTimeout.String()}},
+			},
 			"middlewares": map[string]any{
 				GenerationMiddleware: map[string]any{"headers": map[string]any{
 					"customRequestHeaders": map[string]string{GenerationHeader: strconv.FormatUint(c.Generation, 10)}}},
+				retry:            map[string]any{"retry": map[string]int{"attempts": 2}},
 				"kontiner-https": map[string]any{"redirectScheme": map[string]any{"scheme": "https", "permanent": true}},
 			},
 		},
