@@ -19,7 +19,7 @@ import (
 // Image is the portal's image and Version the release that this kt installs.
 const (
 	Image   = "ghcr.io/savana-id/kontiner-portal"
-	Version = "0.1.0"
+	Version = "0.2.0"
 )
 
 // Box is the portal's system Box. Its workload, Service, and Ingress have the
