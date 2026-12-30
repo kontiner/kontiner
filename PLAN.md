@@ -11,6 +11,7 @@ What is missing and in which order we want to build it. Checked against the code
 - [x] **Reproduce it** with one replica behind an Ingress, under load, and keep that as a test.
 - [x] **Wait for Traefik** before an instance stops, for at most 15 seconds, at every planned stop ([how](docs/deploy-box.md)).
 - [x] **Keep a stopping instance reachable** until its process has ended. The firewall cut its connections off before.
+- [x] **Try it across two nodes** with real containers and requests that take long ([results](TASK.md#verify-the-fix)).
 - [x] **Time to stop per workload** with `stopTimeout`, 10 seconds by default ([how](docs/deploy-box.md#how-a-rollout-works)).
 - [x] **Warn at apply** about a workload behind an Ingress without a readiness check: it counts as ready once its process runs.
 

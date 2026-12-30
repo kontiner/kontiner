@@ -30,7 +30,7 @@ The fix should wait for route confirmation instead of sleeping for seven seconds
 - [x] Run the master tests for route confirmation, timeout, reachability and workloads without Ingress.
 - [x] Repeat the baseline scenario with Docker running. Confirm the smoke test runs, reaches the replacement and reports zero failed requests on every rollout.
 - [x] Document the timeout and single-writer exception.
-- [ ] Test on two nodes with real containers, and with requests that take long.
+- [x] Test on two nodes with real containers, and with requests that take long.
 - [ ] Merge the fix with its tests and documentation.
 
 On 30 December 2026, none of 24 rollouts with the fix had a failed request.
@@ -43,6 +43,22 @@ KONTINER_TRAEFIK_SMOKE=1 go test ./internal/agent -run '^TestRolloutBehindTraefi
 
 The smoke test uses real Traefik and HTTP servers for the application.
 It does not cover cross-node container traffic or long-lived requests.
+
+On two VMs, with Traefik on one node and a single replica on the other
+(30 December 2026):
+
+| Version | Request length | Rollouts | Failed requests |
+|---|---|---|---|
+| Before the fix (`025aff3`) | short | 5 | 706 of 3,165 |
+| This branch | short | 10 | 0 of 5,555 |
+| Only the wait for Traefik (`67018e5`) | 5 seconds | 5 | 37 of 194 |
+| This branch | 5 seconds | 5 | 0 of 198 |
+| This branch | 15 seconds, default `stopTimeout` | 3 | 24 of 217 |
+| This branch | 15 seconds, `stopTimeout: 30s` | 3 | 0 of 237 |
+
+With Traefik frozen, the old instance stopped after 16 seconds and the
+operation recorded the warning. The operation itself ended only once Traefik
+ran again, because an Ingress is ready when Traefik has its routes.
 
 ## Follow-up decisions
 
