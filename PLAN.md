@@ -13,6 +13,7 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 ### Design
 
 - **A Box can have a limit** on CPU, memory, and storage. With it, a Box is a border for resources as well as for the network.
+- **Kept outside the manifest.** The master stores the limit of a Box apart from its revisions, so an apply or a rollback never changes it. Only an operator can change it, and with tenants also a tenant admin, within the quota of the tenant, and the Platform role. A deployer cannot. The sizes of volumes stay in the manifest, and the limit of the Box caps their sum.
 - **Checked at apply.** The instances of a Box can run on several nodes, and the kernel can limit only what is on one. So the master adds up the CPU and memory limits at the largest number of replicas, and the sizes of the volumes, and refuses an apply that goes over. The message says what is needed and what is left.
 - **A volume has a size** in the manifest. The master counts it toward the Box, and the worker enforces it with a Btrfs quota, also after the volume moves to another node.
 - **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this.
@@ -29,7 +30,6 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 ### To decide
 
 - How much Btrfs quotas slow snapshots down. Measure this first: Kontiner leaves them off for that reason. Also decide whether to turn them on by default.
-- Who may raise the limit of a Box. If it is in the manifest, a deployer can raise it.
 - What happens to a volume without a size when its Box gets a limit, above all when it holds more than the default.
 - A limit on the files that an instance writes outside its volumes, for example 1 GiB.
 - Whether a volume can be made smaller. Allowing only growth is simpler and safer.
