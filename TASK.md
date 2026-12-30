@@ -46,10 +46,10 @@ It does not cover cross-node container traffic or long-lived requests.
 
 ## Follow-up decisions
 
-The [rollout plan](PLAN.md#updates-without-failed-requests) also proposes a
-per-workload shutdown grace period and a warning at apply time when readiness
-checks are missing. The current 10-second shutdown grace period is separate
-from the 15-second route confirmation timeout.
+`stopTimeout` sets the shutdown grace period per workload, and `kt apply`
+warns when a workload behind an Ingress has no readiness check
+([how](docs/deploy-box.md#how-a-rollout-works)). The grace period, 10 seconds
+by default, is separate from the 15-second route confirmation timeout.
 
 Before choosing defaults for [Box resource limits](PLAN.md#resource-limits-per-box),
 measure snapshot overhead with Btrfs quotas enabled and disabled. Include
