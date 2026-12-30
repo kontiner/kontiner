@@ -10,6 +10,7 @@ What comes next, in order of priority. It is a direction, not a promise, and has
 
 ## Next
 
+- [Limits per Box](PLAN.md#resource-limits-per-box) on CPU, memory, and storage, with a size for each volume
 - Replace workloads without volumes when a node dies. Workloads with volumes are never moved without proof that the old writer stopped
 - Finish CPU autoscaling for stateless workloads
 
