@@ -272,7 +272,7 @@ spec:
 - **Time limit.** A run that exceeds `activeDeadline` is stopped and recorded as `Failed`. There are no retries; the next run follows the schedule.
 - **History and logs.** Finished runs stay recorded, with their logs, until they exceed `history` per outcome (succeeded, failed). They reserve no CPU or memory. See them with `kt get cronjobs`, `kt get instances --box notes`, and `kt logs wk cleanup` or `kt logs ins ID`. A finished run shows its outcome as its phase, `Succeeded` or `Failed`. Remove one early with `kt delete instance ID`.
 - **Changes.** Changing a CronJob with `kt apply` applies to the next run; a run in progress is left to finish. A Workload rollout does not touch CronJob runs. Removing a CronJob from the Box stops its runs and deletes its history.
-- **Limits.** `job` is a Workload spec without `replicas`, `volumes`, `readiness`, `init`, `scaling`, `rollout`, and `progressDeadline`. Volumes are not supported yet because a volume may only have one writer. A CronJob must not have the same name as a Workload in the same Box. Runs use the Box network, so they can reach `WORKLOAD.BOX`.
+- **Limits.** `job` is a Workload spec without `replicas`, `volumes`, `readiness`, `liveness`, `init`, `scaling`, `rollout`, and `progressDeadline`. Volumes are not supported yet because a volume may only have one writer. A CronJob must not have the same name as a Workload in the same Box. Runs use the Box network, so they can reach `WORKLOAD.BOX`.
 
 ## 3. Apply
 
@@ -329,6 +329,24 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
 - **Repair after a successful rollout** (for a lost node, see [below](#when-a-node-is-gone)): when an instance of the last successful revision fails outside any operation (for example its agent restarted during an upgrade and cleaned it up), the controller re-applies the Box itself as `kontiner:controller/repair`, which replaces the failed instance. The first failure after a successful operation is repaired at once. Repairs in a row wait longer each time (10 seconds, doubling up to 2 minutes), until someone deploys or 10 minutes pass without a repair. After an operation that failed or was aborted it waits 2 minutes, so its deployer goes first. It repairs each set of failed instances once, and leaves a revision that never succeeded to its deployer.
 
 Only one operation per Box may run at a time. A second apply is rejected (code 5) until the first operation finishes or is cancelled with `kt operation abort OP_ID`. An apply with identical contents creates no new revision, but still creates an operation so the Box is converged. Every apply carries a random `Idempotency-Key`. Network failures are retried with the same key, so nothing is applied twice.
+
+### When an application hangs
+
+Two HTTP checks, both optional. A check passes when the application answers 2xx or 3xx within 2 seconds:
+
+```yaml
+spec:
+  readiness: { path: /ready, port: 3000 }   # may it get requests?
+  liveness: { path: /live, port: 3000 }     # does it still work at all?
+```
+
+- **`readiness`** is checked every 5 seconds for as long as the instance runs. After 3 failures in a row, within about 15 seconds, the instance gets no new requests through Services, Ingresses, and NodePorts. It keeps running, and gets requests again as soon as the check passes. `kt describe box` shows why it is not ready.
+- **`liveness`** is checked every 5 seconds too. After 6 failures in a row, about 30 to 40 seconds, the instance is stopped, with at most 10 seconds after SIGTERM, and replaced. If replacements keep failing, the pause between them grows ([repair](#how-a-rollout-works)).
+- **A slow start is not a failure.** Liveness counts only once the instance has been ready or, without a readiness check, once the liveness check has passed.
+- **Do not let liveness depend on other services.** If it asks the database, and the database is down, every application that needs it is restarted, which does not help. Let `readiness` do that, or neither.
+- **With one replica,** or when all fail at once, a failed readiness check means that nothing answers requests.
+
+Workers need this version for both.
 
 ### When a node is gone
 

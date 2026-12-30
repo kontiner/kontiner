@@ -20,7 +20,7 @@ Other reliability milestones
 
 - [Limits per Box](PLAN.md#resource-limits-per-box) on CPU, memory, and storage, with a size for each volume. Measure the impact of Btrfs quotas on snapshots before choosing defaults.
 - [When a node is lost](PLAN.md#when-a-node-is-lost): workloads without volumes are replaced; next, a standby copy for volumes with automatic failover. A volume never gets a second writer
-- [Gaps with Docker Swarm](PLAN.md#gaps-with-docker-swarm): more than one Traefik, replacing applications that hang, then more than one master. Node selection, one instance per node and UDP follow.
+- [Gaps with Docker Swarm](PLAN.md#gaps-with-docker-swarm): applications that hang are replaced; next, more than one Traefik, then more than one master. Node selection, one instance per node and UDP follow.
 - Finish CPU autoscaling for stateless workloads
 
 ## Later

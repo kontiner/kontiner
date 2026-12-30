@@ -187,7 +187,7 @@ Running containers:
 - **User namespaces.** On by default (`--userns=false` turns them off): container UID/GID 0–65535 = host 100000–165535 on every worker, so volume file owners stay the same across moves. The data dir, `instances/`, and `volumes/` are made traversable (mode 0711, contents not readable) so the namespace root can reach the rootfs and volumes.
 - **Resources.** Memory is limited by `limits.memory`, or by `requests.memory` when no limit is set. CPU is limited only when `limits.cpu` is set. PIDs default to 4096 (`limits.pids`). cgroups live in `/sys/fs/cgroup/kontiner/<instance>`.
 - **Volumes.** Created on first use, with the owner and mode of the image's directory at the mount path. Single writer: a second instance is refused while the volume is held. The reservation is released only once runc no longer knows the container.
-- **Readiness.** Without a probe: ready as soon as the process runs. With an HTTP probe: checked from inside the container's network namespace (`127.0.0.1:<port>`).
+- **Readiness.** Without a probe: ready as soon as the process runs. With an HTTP probe: checked from inside the container's network namespace (`127.0.0.1:<port>`), and again every 5 seconds while the instance runs, as is `liveness` ([details](deploy-box.md#when-an-application-hangs)).
 - **Stop.** SIGTERM, then SIGKILL after the workload's [`stopTimeout`](deploy-box.md#how-a-rollout-works) (default 10 seconds). `VolumesUnmounted` is reported only after the container is gone, the volumes are released, and the rootfs is removed. If cleanup fails, the volumes are still reported as mounted and cleanup is retried.
 - **Logs.** stdout/stderr go to `<data-dir>/instances/<instance>/logs` (a rotating buffer).
 
