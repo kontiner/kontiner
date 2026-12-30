@@ -240,6 +240,24 @@ What stands in the way today:
 - The kernel forwarding, the firewall rules, and the connection tracking are written for TCP, and need UDP beside it. The NodePort proxy, which hosts with a firewall such as ufw use, needs its own UDP path.
 - Not through Traefik at first. A UDP packet carries no hostname, so every application would need its own port.
 
+## Autoscaling
+
+**Status: built, with two gaps to fix.** The master adjusts the replicas of workloads without volumes every 15 seconds, from the CPU use that the workers report ([how](docs/observability.md)).
+
+### To fix
+
+- [ ] **Do not scale down without history.** A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Count the 5 minutes from the first evaluation, and scale down only after that. Scaling up stays immediate.
+- [ ] **The default minimum follows `replicas`.** Today it is 1, so a workload that asks for three replicas, and sets no `minReplicas`, can drop to one when it is idle. That loses the protection against a lost node. A `minReplicas` in the manifest still wins. This changes existing workloads, so say so in the release notes.
+
+### Not there yet
+
+Not decided whether to build these.
+
+- [ ] A load test on a real cluster, up and down. The tests use made-up CPU numbers.
+- [ ] Scaling on memory or on the number of requests. Only CPU counts today.
+- [ ] Scaling to zero.
+- [ ] The waiting times in the manifest. They are fixed today.
+
 ## Reliability
 
 - [ ] Restore drills, failure tests on a real cluster, and a long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability) and the [test plan](docs/testing.md).
