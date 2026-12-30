@@ -160,12 +160,37 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 **Status: not designed yet.** Checked against the code, in the order to work on them. A lost node is [above](#when-a-node-is-lost).
 
-1. **One Traefik.** It runs on `master-worker-node` with one replica, so every hostname is unreachable when that node is down. A NodePort is open on every worker and is not affected. Run Traefik on at least two nodes, behind a floating IP or an external load balancer.
+1. **One Traefik.** It runs on `master-worker-node` with one replica, so every hostname is unreachable when that node is down. A NodePort is open on every worker and is not affected. Run Traefik on at least two nodes: see [below](#an-entrance-that-survives-a-lost-node).
 2. **Applications that hang.** An instance whose process ends is replaced, but one that runs and no longer answers is not noticed: readiness is checked only until it passes once. So it also keeps getting traffic, although the [test plan](docs/testing.md) expects it to leave the backends. Keep checking readiness, and add a liveness check that replaces the instance, with a growing pause between attempts.
 3. **One master.** While it is down, applications keep running, but nothing can be deployed, scaled, or repaired. An external etcd is supported, but several masters with leader election are not in the code, although [the master guide](docs/setup-master.md#ha-optional) reads as if they were. Correct that guide first.
 4. **Choosing nodes in a manifest,** by label. The scheduler can already do it.
 5. **One instance on every node,** as Swarm's global mode, for example for log agents.
 6. **UDP.** A Service takes only HTTP and TCP.
+
+### An entrance that survives a lost node
+
+Traefik runs on two or three nodes. All read the same routes from the master, and one address moves between them.
+
+```
+Internet ── public IP on the router ── NAT, ports 80 and 443 ── virtual IP 10.0.0.100
+                                                                 │ held by one node at a time
+                                                 ┌───────────────┼───────────────┐
+                                              Traefik A       Traefik B       Traefik C
+```
+
+- **On one's own network:** a virtual IP in the LAN with VRRP, for example with keepalived. The holder announces itself every second. When that stops for about three seconds, another node takes the address and tells the LAN with a gratuitous ARP. The router, for example a MikroTik, forwards to the virtual IP and needs no change.
+- **What it needs:** the nodes are in one LAN segment, and the host firewall lets VRRP through between them.
+- **Give the address up when Traefik is down too,** not only when the host is. The check looks at the Traefik on the same node.
+- **At a hosting provider** an address often cannot move like this. Use the provider's floating IP or load balancer.
+- **The router is still a single point.** That is outside Kontiner, and the guide should say so.
+
+Kontiner needs these changes first:
+
+- **More nodes for Traefik.** System Boxes run only on `master-worker-node`, and a cluster can have only one such node. Let an operator name other workers that may run Traefik.
+- **Confirmed routes per Traefik.** The master keeps one number for the routes that Traefik has loaded, so the first Traefik to confirm would count for all. It must wait for every one that is alive, also for [updates without failed requests](#updates-without-failed-requests).
+- **A Traefik that starts while the master is down** has no routes. Keep the last ones on its node.
+
+Several masters are a separate matter. They need no shared address: workers and `kt` can know the addresses of all of them, and try the next one.
 
 ## Reliability
 
