@@ -260,6 +260,13 @@ func (r Rollout) Unavailable() int {
 // DefaultProgressDeadline applies when a Workload sets none.
 const DefaultProgressDeadline = 10 * time.Minute
 
+// DefaultStopTimeout applies when a Workload sets none, and MaxStopTimeout
+// is the longest it may set.
+const (
+	DefaultStopTimeout = 10 * time.Second
+	MaxStopTimeout     = 10 * time.Minute
+)
+
 // WorkloadSpec is a Workload.
 type WorkloadSpec struct {
 	Image    string `yaml:"image" json:"image"`
@@ -309,6 +316,9 @@ type WorkloadSpec struct {
 	// ProgressDeadline fails a rollout that has not converged in this long
 	// (default 10m).
 	ProgressDeadline string `yaml:"progressDeadline,omitempty" json:"progressDeadline,omitempty"`
+	// StopTimeout is how long the process has after SIGTERM to finish its
+	// work before SIGKILL (default 10s).
+	StopTimeout string `yaml:"stopTimeout,omitempty" json:"stopTimeout,omitempty"`
 	// RestartedAt (RFC 3339) is set by kt rollout restart. Changing it
 	// replaces every instance with a rolling update although nothing else
 	// changed. An apply that leaves it out keeps the current value.
@@ -321,6 +331,14 @@ func (s WorkloadSpec) Deadline() time.Duration {
 		return d
 	}
 	return DefaultProgressDeadline
+}
+
+// StopTime returns the stop timeout.
+func (s WorkloadSpec) StopTime() time.Duration {
+	if d, err := time.ParseDuration(s.StopTimeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultStopTimeout
 }
 
 // ServiceSpec is a private Service.
@@ -1171,6 +1189,13 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 	if d := s.ProgressDeadline; d != "" {
 		if v, err := time.ParseDuration(d); err != nil || v < 30*time.Second || v > 24*time.Hour {
 			p.add(at, "progressDeadline must be a duration between 30s and 24h")
+		}
+	}
+	if d := s.StopTimeout; d != "" {
+		if v, err := time.ParseDuration(d); err != nil || v < time.Second || v > MaxStopTimeout {
+			p.add(at, "stopTimeout must be a duration between 1s and 10m")
+		} else if v >= s.Deadline() {
+			p.add(at, "stopTimeout must be shorter than progressDeadline (%s): a rollout waits for old instances to stop", s.Deadline())
 		}
 	}
 	surge, unavail := s.Rollout.Surge(), s.Rollout.Unavailable()

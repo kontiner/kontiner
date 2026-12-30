@@ -258,7 +258,7 @@ func (e *Executor) Stop(ctx context.Context, id string) error {
 	retry := in.st.Phase.Terminal() && in.cleanupErr != nil
 	first := !in.stopping
 	if first {
-		in.event("stopping: SIGTERM, then SIGKILL after %s", e.cfg.StopGrace)
+		in.event("stopping: SIGTERM, then SIGKILL after %s", e.stopGrace(in))
 	}
 	in.stopping = true
 	in.cancel()
@@ -278,6 +278,15 @@ func (e *Executor) Stop(ctx context.Context, id string) error {
 	return nil
 }
 
+// stopGrace is how long in has after SIGTERM: what its Workload sets, or the
+// default of this worker.
+func (e *Executor) stopGrace(in *inst) time.Duration {
+	if in.a.Spec.StopTimeout == "" {
+		return e.cfg.StopGrace
+	}
+	return in.a.Spec.StopTime()
+}
+
 // terminate sends SIGTERM, then SIGKILL after the grace period.
 func (e *Executor) terminate(in *inst) {
 	id := in.a.InstanceID
@@ -292,11 +301,11 @@ func (e *Executor) terminate(in *inst) {
 	select {
 	case <-in.exited:
 		return
-	case <-time.After(e.cfg.StopGrace):
+	case <-time.After(e.stopGrace(in)):
 	}
-	fmt.Fprintf(e.cfg.Log, "executor: %s did not stop within %s; killing\n", id, e.cfg.StopGrace)
+	fmt.Fprintf(e.cfg.Log, "executor: %s did not stop within %s; killing\n", id, e.stopGrace(in))
 	e.mu.Lock()
-	in.event("did not stop within %s: SIGKILL", e.cfg.StopGrace)
+	in.event("did not stop within %s: SIGKILL", e.stopGrace(in))
 	e.mu.Unlock()
 	_ = e.cfg.Runtime.Kill(ctx, id, "SIGKILL")
 	select {

@@ -199,6 +199,28 @@ func TestRolloutPolicy(t *testing.T) {
 	expectProblem(t, "stateful rollout", box(m+"    - {kind: Volume, name: data}\n")+strings.Replace(workload("web", "  volumes: [{name: data, mountPath: /d}]\n  rollout: {maxSurge: 1}\n"), "replicas: 2", "replicas: 1", 1), "do not apply")
 }
 
+func TestStopTimeout(t *testing.T) {
+	m := "    - {kind: Workload, name: web}\n"
+	for extra, want := range map[string]time.Duration{
+		"":                       DefaultStopTimeout,
+		"  stopTimeout: 1s\n":    time.Second,
+		"  stopTimeout: 1m30s\n": 90 * time.Second,
+		"  stopTimeout: 10m\n  progressDeadline: 11m\n": MaxStopTimeout,
+	} {
+		b, err := Parse(strings.NewReader(box(m) + workload("web", extra)))
+		if err != nil {
+			t.Errorf("%q: %v", extra, err)
+		} else if got := b.Workloads[0].Spec.StopTime(); got != want {
+			t.Errorf("%q: %s, want %s", extra, got, want)
+		}
+	}
+	for _, d := range []string{"0s", "500ms", "-5s", "11m", "30", "soon"} {
+		expectProblem(t, d, box(m)+workload("web", "  stopTimeout: "+d+"\n  progressDeadline: 1h\n"), "stopTimeout must be a duration between 1s and 10m")
+	}
+	expectProblem(t, "default deadline", box(m)+workload("web", "  stopTimeout: 10m\n"), "stopTimeout must be shorter than progressDeadline (10m0s)")
+	expectProblem(t, "own deadline", box(m)+workload("web", "  stopTimeout: 1m\n  progressDeadline: 1m\n"), "stopTimeout must be shorter than progressDeadline (1m0s)")
+}
+
 func cronJob(name, extra string) string {
 	return "---\n" + head + "kind: CronJob\nmetadata: {name: " + name + "}\nspec:\n  schedule: \"0 2 * * *\"\n" + extra +
 		"  job:\n    image: registry.lab.example/backup:1\n    command: [/bin/sh, -c, \"echo backup\"]\n" +
