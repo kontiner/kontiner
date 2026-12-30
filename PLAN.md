@@ -242,12 +242,41 @@ What stands in the way today:
 
 ## Autoscaling
 
-**Status: built, with two gaps to fix.** The master adjusts the replicas of workloads without volumes every 15 seconds, from the CPU use that the workers report ([how](docs/observability.md)).
+**Status: built, but the declaration moves to its own kind, and one gap needs a fix.** The master adjusts the replicas of workloads without volumes every 15 seconds, from the CPU use that the workers report ([how](docs/observability.md)).
+
+### A kind of its own
+
+Scaling is a `scaling` key inside a Workload today, and it is on without being asked for: a workload without volumes, with a CPU request, scales between 1 and 2 replicas. It becomes a member of the Box, beside the Workload that it scales:
+
+```yaml
+apiVersion: kontiner.io/v1alpha1
+kind: Autoscaler
+metadata: {name: web}
+spec:
+  workload: web
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilization: 0.7   # the default
+```
+
+- [ ] **The kind `Autoscaler`,** listed in `members` like a Service. `workload` names a Workload of the same Box, without volumes and with a CPU request. A Workload has at most one Autoscaler. An apply that breaks these rules is refused.
+- [ ] **`minReplicas` and `maxReplicas` are required.** So a workload cannot drop to one replica unless its manifest says so.
+- [ ] **No Autoscaler, no scaling.** The count is then exactly `replicas`, and `scaling: {mode: manual}` is no longer needed.
+- [ ] **`replicas` is where it starts.** As today, applying the same manifest again keeps the scaled count, and a changed `replicas` applies as given, within the minimum and maximum.
+- [ ] **Removing the Autoscaler** keeps the current count until `replicas` changes, so it does not stop instances by surprise.
+- [ ] **The `scaling` key goes away.** Applies accept it for a few releases, with a warning that shows the Autoscaler to write instead, and refuse it after that. Moving to the new kind must not replace running instances.
+- [ ] **Follow in the rest:** `kt get`, `kt describe`, the portal, the Go SDK, the plugins, the examples, and the documentation.
+
+This changes existing workloads: one that relies on the default stops scaling. Say so in the release notes.
+
+To decide:
+
+- [ ] Where `mode: verticalRecommend` goes, which only shows recommendations. It could be a field of the Workload or a kind of its own, or be on for every workload, because it changes nothing.
+- [ ] What happens to Boxes that already run with the default, when the master is upgraded: keep scaling until their next apply, or stop at once.
 
 ### To fix
 
 - [ ] **Do not scale down without history.** A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Count the 5 minutes from the first evaluation, and scale down only after that. Scaling up stays immediate.
-- [ ] **The default minimum follows `replicas`.** Today it is 1, so a workload that asks for three replicas, and sets no `minReplicas`, can drop to one when it is idle. That loses the protection against a lost node. A `minReplicas` in the manifest still wins. This changes existing workloads, so say so in the release notes.
 
 ### Not there yet
 
