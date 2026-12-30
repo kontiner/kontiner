@@ -142,7 +142,7 @@ func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
 	} else if err != nil {
 		return ApplyPreview{}, err
 	}
-	next, err := m.nextState(rec, b, true)
+	next, err := m.nextState(rec, b, true, true)
 	if err != nil {
 		return ApplyPreview{}, err
 	}
@@ -157,7 +157,8 @@ type nextState struct {
 	changed  bool
 }
 
-func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled bool) (nextState, error) {
+// nextState refuses, with checkLimits, a bundle over the limits of the Box.
+func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkLimits bool) (nextState, error) {
 	n := nextState{declared: rec.DeclaredReplicas}
 	if keepScaled {
 		n.declared = declaredReplicas(b.WithoutAgents())
@@ -168,10 +169,19 @@ func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled bool) (
 			b = kept
 		}
 	}
+	lim, err := m.boxLimits(b.Box)
+	if err != nil {
+		return n, err
+	}
+	b = lim.withDefaultCPULimits(&rec.Bundle, b)
 	// The agents of the plugins whose kinds the Box uses, as registered now.
-	var err error
 	if n.bundle, err = m.withAgents(b); err != nil {
 		return n, err
+	}
+	if checkLimits {
+		if err := lim.check(&rec.Bundle, n.bundle); err != nil {
+			return n, err
+		}
 	}
 	if n.digest, _, err = digest(n.bundle); err != nil {
 		return n, err
@@ -193,6 +203,12 @@ func (m *Master) applyBox(b *manifest.Bundle, idempotencyKey, caller string, kee
 	}
 	if err := m.CheckObjects(b); err != nil {
 		return ApplyResult{}, err
+	}
+	// Refuse before there is an operation; recordApply checks again.
+	if caller != PluginsCaller {
+		if err := m.CheckBoxLimits(b); err != nil {
+			return ApplyResult{}, err
+		}
 	}
 	sum, _, err := digest(b)
 	if err != nil {
@@ -237,7 +253,11 @@ func (m *Master) recordApply(op operation.Operation, b *manifest.Bundle, keepSca
 	if from.stale(rec) && rec.Operation != op.ID {
 		return ApplyResult{}, staleRevision(rec, from.ifRevision)
 	}
-	next, err := m.nextState(rec, b, keepScaled)
+	// An operator changes a plugin, not the owner of the Box, so its new agent
+	// is not held back by the limit.
+	m.limits.Lock()
+	defer m.limits.Unlock()
+	next, err := m.nextState(rec, b, keepScaled, op.Caller != PluginsCaller)
 	if err != nil {
 		return ApplyResult{}, err
 	}

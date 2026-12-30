@@ -330,6 +330,24 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
 
 Only one operation per Box may run at a time. A second apply is rejected (code 5) until the first operation finishes or is cancelled with `kt operation abort OP_ID`. An apply with identical contents creates no new revision, but still creates an operation so the Box is converged. Every apply carries a random `Idempotency-Key`. Network failures are retried with the same key, so nothing is applied twice.
 
+### Limit a whole Box
+
+An operator can limit the CPU and memory that a Box may ask for:
+
+```sh
+kt box limit shop --cpu 4 --memory 8Gi
+kt box limit shop                # show the limits, and what the Box needs
+kt box limit shop --cpu none     # remove one
+```
+
+- **It is not in the manifest.** An apply, a rollback, or a delete of the Box keeps the limit, and a deployer cannot change it. A Box can have one before its first apply. System Boxes can have one too.
+- **What counts:** the limits of each workload times its largest number of replicas, and one run of each CronJob, also for `concurrencyPolicy: Allow`. A workload without a limit counts with its request. One that scales by itself counts with `maxReplicas`, which is at least 2 unless `scaling.mode` is `manual`. The extra instances of a rollout do not count.
+- **A change that goes over is refused,** and the message says what is needed and what is left. Repairs and moves always work.
+- **Setting a limit changes nothing that runs.** A limit below what the Box needs is refused.
+- **CPU limit by default.** In a Box with a CPU limit, a workload that sets none gets its request as its limit, once its manifest changes. Until then nothing slows it down, and `kt box limit` names it. Memory always has a limit: the request, unless `limits.memory` is set.
+
+Storage does not have such a limit yet.
+
 ## 4. Check the status
 
 ```sh
