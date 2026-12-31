@@ -302,10 +302,17 @@ func (m *Master) ReceiveVolume(ctx context.Context, op, name string, attempt int
 // moveData has no timeout: the master gives up a transfer that stalls, and
 // then ctx ends.
 func (m *Master) moveData(ctx context.Context, method, op, name string, attempt int, body io.Reader) (*http.Response, error) {
-	u := m.nodeURL("/moves/" + url.PathEscape(op) + "/" + url.PathEscape(name) + "/data?attempt=" + strconv.Itoa(attempt))
+	return m.stream(ctx, method, m.nodeURL("/moves/"+url.PathEscape(op)+"/"+url.PathEscape(name)+"/data?attempt="+strconv.Itoa(attempt)), body, nil)
+}
+
+// stream does a request without a timeout: ctx ends it.
+func (m *Master) stream(ctx context.Context, method, u string, body io.Reader, head http.Header) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range head {
+		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/octet-stream")

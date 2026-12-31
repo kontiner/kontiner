@@ -84,7 +84,7 @@ var kinds = []kind{
 			}
 			return field("status")(m)
 		}}, {"BOX", field("box")}, {"NODES", field("nodes")}, {"OWNER", field("owner")},
-		{"GENERATION", field("generation")}, {"SIZE", volumeSize}, {"USED", volumeUsed}, {"USED BY", field("usedBy")},
+		{"GENERATION", field("generation")}, {"SIZE", volumeSize}, {"USED", volumeUsed}, {"STANDBY", volumeStandby}, {"USED BY", field("usedBy")},
 	}},
 	{name: "cronjobs", aliases: []string{"cronjob", "cj", "cron"}, title: "CronJob", bundle: "cronJobs", path: "/api/v1/cronjobs", columns: []column{
 		{"BOX", field("box")}, {"NAME", field("name")}, {"SCHEDULE", func(m map[string]any) string {
@@ -538,6 +538,19 @@ func volumeSize(m map[string]any) string {
 		return master.MemText(int64(n))
 	}
 	return ""
+}
+
+// volumeStandby is the standby node and how old the copy there is.
+func volumeStandby(m map[string]any) string {
+	st, ok := m["standby"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	old := age("copiedAt")(st)
+	if old == "" {
+		return field("node")(st) + " (no copy)"
+	}
+	return field("node")(st) + " (" + old + " old)"
 }
 
 // volumeUsed is empty when nothing counts what the volume holds.

@@ -102,6 +102,8 @@ type Syncer struct {
 	Moves *MoveCleanup
 	// Mover, when set, sends and receives volumes for migrations.
 	Mover *Mover
+	// Standby, when set, keeps the standby copies of volumes up to date.
+	Standby *Standby
 	// Volumes, when set, creates requested volumes and reports the node's
 	// volumes with each status report.
 	Volumes *LocalVolumes
@@ -243,6 +245,9 @@ func (s *Syncer) Sync(ctx context.Context) error {
 	if s.Mover != nil {
 		rep.Features = append(rep.Features, cluster.FeatureVolumeMove)
 	}
+	if s.Standby != nil {
+		rep.Features = append(rep.Features, cluster.FeatureStandby)
+	}
 	if s.Volumes != nil {
 		if s.Volumes.Quotas != nil {
 			rep.Features = append(rep.Features, cluster.FeatureStorageLimits)
@@ -287,6 +292,7 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		s.Ship.Update(list)
 	}
 	s.Mover.Update(ctx, s.cpEpoch, list.Moves)
+	s.Standby.Update(ctx, s.cpEpoch, list.Standby, list.StandbyCopies && !list.RestoreHold)
 
 	listed := map[string]master.Assignment{}
 	var errs []string
@@ -475,6 +481,7 @@ func (s *Syncer) fence(ctx context.Context) error {
 		s.fenced = true
 	}
 	s.Mover.Update(ctx, s.cpEpoch, nil)
+	s.Standby.Update(ctx, s.cpEpoch, nil, false)
 	var errs []string
 	for _, st := range s.Exec.Instances() {
 		if !st.Phase.Terminal() {
