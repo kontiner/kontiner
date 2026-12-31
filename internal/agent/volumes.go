@@ -18,6 +18,37 @@ type LocalVolumes struct {
 	Node  string
 	// Measure replaces Store.Usage in tests.
 	Measure func(name string) (cluster.VolumeUsage, error)
+	// Quotas limits how much the volumes may hold. Nil where nothing can.
+	Quotas interface {
+		Limit(ctx context.Context, path string, bytes int64) error
+		Count(ctx context.Context, path string) error
+	}
+}
+
+// Limit applies the sizes that the master gives, 0 for no limit, and leaves
+// every other volume alone. With count it only makes sure that the use of the
+// volumes is counted.
+func (l *LocalVolumes) Limit(ctx context.Context, sizes map[string]int64, count bool) (errs []string) {
+	if l.Quotas == nil || len(sizes) == 0 && !count {
+		return nil
+	}
+	names, err := l.Names()
+	if err != nil {
+		return []string{fmt.Sprintf("size of volumes: %v", err)}
+	}
+	for _, name := range names {
+		err = nil
+		if count { // also one whose limit was removed
+			err = l.Quotas.Count(ctx, l.Store.Path(name))
+		}
+		if bytes, ok := sizes[name]; ok && err == nil {
+			err = l.Quotas.Limit(ctx, l.Store.Path(name), bytes)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("size of volume %s: %v", name, err))
+		}
+	}
+	return errs
 }
 
 // Names lists the volumes on this node. A copy received by a move whose

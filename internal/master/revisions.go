@@ -175,9 +175,19 @@ func bundleChanges(old, now *manifest.Bundle) []RevisionChange {
 	out = append(out, specChanges("Ingress", old.Ingresses, now.Ingresses)...)
 	out = append(out, specChanges("ExternalSecret", old.ExternalSecrets, now.ExternalSecrets)...)
 	out = append(out, specChanges("ExternalConfig", old.ExternalConfigs, now.ExternalConfigs)...)
-	volumes := func(b *manifest.Bundle) (l []manifest.Named[struct{}]) {
+	volumes := func(b *manifest.Bundle) (l []manifest.Named[map[string]string]) {
+		sizes := map[string]string{}
+		for _, mb := range b.Members {
+			if mb.Kind == "Volume" {
+				sizes[mb.Name] = mb.Size
+			}
+		}
 		for _, v := range b.Volumes {
-			l = append(l, manifest.Named[struct{}]{Name: v})
+			spec := map[string]string{}
+			if sizes[v] != "" {
+				spec["size"] = sizes[v]
+			}
+			l = append(l, manifest.Named[map[string]string]{Name: v, Spec: spec})
 		}
 		return l
 	}

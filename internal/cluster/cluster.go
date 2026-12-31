@@ -136,6 +136,10 @@ const FeatureRestoreHold = "restore-hold"
 // another worker and receive them (they are on Btrfs).
 const FeatureVolumeMove = "volume-move"
 
+// FeatureStorageLimits is reported by an agent that can limit the size of
+// volumes and of the files outside them (Btrfs).
+const FeatureStorageLimits = "storage-limits"
+
 // HasFeature reports whether the agent reported feature f.
 func (n Node) HasFeature(f string) bool {
 	for _, x := range n.Features {

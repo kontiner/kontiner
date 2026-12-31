@@ -227,6 +227,9 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		rep.Features = append(rep.Features, cluster.FeatureVolumeMove)
 	}
 	if s.Volumes != nil {
+		if s.Volumes.Quotas != nil {
+			rep.Features = append(rep.Features, cluster.FeatureStorageLimits)
+		}
 		names, err := s.Volumes.Names()
 		if err != nil {
 			return fmt.Errorf("list volumes: %w", err)
@@ -286,6 +289,9 @@ func (s *Syncer) Sync(ctx context.Context) error {
 				}
 			}
 		}
+	}
+	if s.Volumes != nil { // before an instance writes to them
+		errs = append(errs, s.Volumes.Limit(ctx, list.VolumeSizes, list.MeasureVolumes)...)
 	}
 	// After a control-plane restore the master holds workloads with
 	// volumes until every worker has confirmed its copies: start none that

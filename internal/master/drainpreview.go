@@ -238,7 +238,7 @@ func (s *drainSim) addBox(name string) error {
 	}
 	var next nextState
 	if err == nil {
-		next, err = s.real.nextState(rec, bundle, true, true)
+		next, err = s.real.nextState(rec, bundle, true, true, false)
 	}
 	if errors.Is(err, manifest.ErrInvalid) {
 		b.failure = "the Box cannot be applied again: " + err.Error()

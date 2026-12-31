@@ -41,7 +41,7 @@ func TestBoxLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := apply(limitedBundle(t, 4, ""))
-	if !errors.Is(err, manifest.ErrInvalid) || !strings.Contains(err.Error(), "needs 400m, the limit is 300m, 300m is left") {
+	if !errors.Is(err, manifest.ErrInvalid) || !strings.Contains(err.Error(), "needs 400m, the limit is 300m") {
 		t.Fatalf("over the limit: %v", err)
 	}
 	if ops, _ := m.Operations.List(); len(ops) != 0 {
@@ -134,18 +134,18 @@ func TestBoxLimitLeavesRunningWorkloads(t *testing.T) {
 
 func TestBoxNeeds(t *testing.T) {
 	b := limitedBundle(t, 1, "250m")
-	if got, want := boxNeeds(b), (cluster.Resources{CPUMillis: 250, MemBytes: 64 << 20}); got != want {
+	if got, want := boxNeeds(b, nil).Resources, (cluster.Resources{CPUMillis: 250, MemBytes: 64 << 20}); got != want {
 		t.Errorf("fixed: %+v, want %+v", got, want)
 	}
 	b.Workloads[0].Spec.Scaling = manifest.Scaling{MaxReplicas: 5}
 	b.CronJobs = []manifest.Named[manifest.CronJobSpec]{{Name: "report", Spec: manifest.CronJobSpec{Job: manifest.WorkloadSpec{
 		Resources: manifest.Resources{Requests: manifest.ResourceList{CPU: "1", Memory: "1Gi"}, Limits: manifest.ResourceList{Memory: "2Gi"}}}}}}
-	if got, want := boxNeeds(b), (cluster.Resources{CPUMillis: 5*250 + 1000, MemBytes: 5*64<<20 + 2<<30}); got != want {
+	if got, want := boxNeeds(b, nil).Resources, (cluster.Resources{CPUMillis: 5*250 + 1000, MemBytes: 5*64<<20 + 2<<30}); got != want {
 		t.Errorf("scaled with a CronJob: %+v, want %+v", got, want)
 	}
 	// Over the limit already: what needs no more is still allowed.
 	l := BoxLimits{CPU: "1"}
-	if over := l.exceeded(boxNeeds(b), boxNeeds(b)); len(over) != 0 {
+	if over := l.exceeded(boxNeeds(b, nil), boxNeeds(b, nil)); len(over) != 0 {
 		t.Errorf("no growth: %v", over)
 	}
 }

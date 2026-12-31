@@ -24,6 +24,11 @@ type AssignmentList struct {
 	// Volumes are the named volumes this node must hold; the worker
 	// creates any it lacks (kt volume create).
 	Volumes []string `json:"volumes"`
+	// VolumeSizes are the most bytes that the volumes on this node may hold; 0
+	// removes the limit, and a volume that is not here is left alone.
+	VolumeSizes map[string]int64 `json:"volumeSizes,omitempty"`
+	// MeasureVolumes asks the worker to count what its volumes hold.
+	MeasureVolumes bool `json:"measureVolumes,omitempty"`
 	// Network is this node's instance network: its subnet, the routes to
 	// other workers, internal names, and NodePorts. Absent from an older
 	// master.
@@ -122,6 +127,10 @@ func (s *Server) nodeAssignments(w http.ResponseWriter, r *http.Request, id Iden
 	}
 	list := AssignmentList{FenceEpoch: epoch, ControlPlaneEpoch: s.controlPlaneEpoch(), Items: items, Volumes: vols, Network: &plan, RestoreHold: held,
 		MasterVersion: s.M.Version, AgentVersion: node.AgentVersion, NodeUsage: true, VolumeUsage: true}
+	if list.VolumeSizes, list.MeasureVolumes, err = s.M.NodeVolumeSizes(node, s.now()); err != nil {
+		fromError(w, err)
+		return
+	}
 	if list.Moves, err = s.M.MoveTasks(id.Name); err != nil {
 		fromError(w, err)
 		return

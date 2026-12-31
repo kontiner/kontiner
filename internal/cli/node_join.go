@@ -22,6 +22,7 @@ import (
 	"github.com/savana-id/kontiner/internal/podnet"
 	"github.com/savana-id/kontiner/internal/quantity"
 	"github.com/savana-id/kontiner/internal/version"
+	"github.com/savana-id/kontiner/internal/volume"
 	"github.com/savana-id/kontiner/internal/worker"
 )
 
@@ -194,6 +195,7 @@ func runConnected(ctx context.Context, m *agent.Master, dataDir, advertise strin
 		if moves.Store != nil {
 			s.Volumes = &agent.LocalVolumes{Store: *moves.Store, Node: m.Node}
 			if onBtrfs(worker.NewLayout(dataDir).Volumes) {
+				s.Volumes.Quotas = &volume.Quotas{Log: stdout}
 				s.Mover = &agent.Mover{Store: *moves.Store, Snap: moves.Snap, Node: m.Node, API: m, Log: stdout}
 			}
 		}

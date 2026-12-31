@@ -34,7 +34,10 @@ func (s *Server) setBoxLimits(w http.ResponseWriter, r *http.Request, id Identit
 	switch {
 	case errors.Is(err, master.ErrInvalidLimit):
 		writeErr(w, http.StatusBadRequest, CodeInvalid, err.Error())
-	case errors.Is(err, master.ErrBoxLimit):
+	case errors.Is(err, master.ErrMeasuring):
+		w.Header().Set("Retry-After", "2")
+		writeErr(w, http.StatusServiceUnavailable, CodeMeasuring, err.Error())
+	case errors.Is(err, master.ErrBoxLimit), errors.Is(err, master.ErrNotMeasured):
 		writeErr(w, http.StatusConflict, CodeConflict, err.Error())
 	case err != nil:
 		fromError(w, err)

@@ -113,6 +113,8 @@ type VolumeSummary struct {
 	Owner      string   `json:"owner,omitempty"`       // ownership record (moved volumes)
 	Generation uint64   `json:"generation,omitempty"`  // of the ownership record
 	UsedBy     string   `json:"usedBy,omitempty"`      // running instance that mounts it
+	// SizeBytes is the most that it may hold; 0 when it has no size.
+	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// Usage is nil when it is not known: nothing measures the volume, or
 	// the node that holds it has not reported for HeartbeatGrace.
 	Usage *cluster.VolumeUsage `json:"usage,omitempty"`
@@ -318,6 +320,13 @@ func (m *Master) ListVolumes() ([]VolumeSummary, error) {
 	}
 	for name, r := range reqs {
 		get(name).Requested = r.Node
+	}
+	sizes, err := m.volumeSizes()
+	if err != nil {
+		return nil, err
+	}
+	for name, v := range vols {
+		v.SizeBytes = sizes[name]
 	}
 	for _, a := range s.all {
 		if a.Stop {

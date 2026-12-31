@@ -142,7 +142,7 @@ func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
 	} else if err != nil {
 		return ApplyPreview{}, err
 	}
-	next, err := m.nextState(rec, b, true, true)
+	next, err := m.nextState(rec, b, true, true, true)
 	if err != nil {
 		return ApplyPreview{}, err
 	}
@@ -153,12 +153,14 @@ func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
 type nextState struct {
 	bundle   *manifest.Bundle
 	declared map[string]int
+	sizes    map[string]int64 // of volumes, that change
 	digest   string
 	changed  bool
 }
 
 // nextState refuses, with checkLimits, a bundle over the limits of the Box.
-func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkLimits bool) (nextState, error) {
+// strict is as for CheckBoxLimits.
+func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkLimits, strict bool) (nextState, error) {
 	n := nextState{declared: rec.DeclaredReplicas}
 	if keepScaled {
 		n.declared = declaredReplicas(b.WithoutAgents())
@@ -173,15 +175,13 @@ func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkL
 	if err != nil {
 		return n, err
 	}
-	b = lim.withDefaultCPULimits(&rec.Bundle, b)
+	b = lim.withDefaultLimits(&rec.Bundle, b)
 	// The agents of the plugins whose kinds the Box uses, as registered now.
 	if n.bundle, err = m.withAgents(b); err != nil {
 		return n, err
 	}
-	if checkLimits {
-		if err := lim.check(&rec.Bundle, n.bundle); err != nil {
-			return n, err
-		}
+	if n.sizes, err = m.checkStorage(&rec.Bundle, n.bundle, lim, strict, checkLimits); err != nil {
+		return n, err
 	}
 	if n.digest, _, err = digest(n.bundle); err != nil {
 		return n, err
@@ -206,7 +206,7 @@ func (m *Master) applyBox(b *manifest.Bundle, idempotencyKey, caller string, kee
 	}
 	// Refuse before there is an operation; recordApply checks again.
 	if caller != PluginsCaller {
-		if err := m.CheckBoxLimits(b); err != nil {
+		if err := m.CheckBoxLimits(b, from.action == ActionApply); err != nil {
 			return ApplyResult{}, err
 		}
 	}
@@ -257,11 +257,14 @@ func (m *Master) recordApply(op operation.Operation, b *manifest.Bundle, keepSca
 	// is not held back by the limit.
 	m.limits.Lock()
 	defer m.limits.Unlock()
-	next, err := m.nextState(rec, b, keepScaled, op.Caller != PluginsCaller)
+	next, err := m.nextState(rec, b, keepScaled, op.Caller != PluginsCaller, from.action == ActionApply)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	b, changed := next.bundle, next.changed
+	if err := m.setVolumeSizes(next.sizes, op.Caller, time.Now()); err != nil {
+		return ApplyResult{}, err
+	}
 	msg := fmt.Sprintf("no changes; converging to revision %d", rec.Revision)
 	if changed {
 		top, err := m.highestRevision(b.Box)

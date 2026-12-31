@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,12 +17,13 @@ import (
 	"github.com/savana-id/kontiner/internal/store"
 )
 
-// BoxLimits is the most CPU and memory that a Box may ask for. It is stored
+// BoxLimits is the most CPU, memory and storage that a Box may ask for. It is stored
 // apart from the Box's revisions, so an apply, a rollback, or a delete does
 // not change it. An empty value is no limit.
 type BoxLimits struct {
 	CPU       string    `json:"cpu,omitempty"`
 	Memory    string    `json:"memory,omitempty"`
+	Storage   string    `json:"storage,omitempty"`
 	UpdatedBy string    `json:"updatedBy,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 }
@@ -30,6 +32,14 @@ type BoxLimits struct {
 type BoxLimitsChange struct {
 	CPU    *string `json:"cpu,omitempty"`
 	Memory *string `json:"memory,omitempty"`
+	// Storage gives the volumes of the Box that have no size one.
+	Storage *string `json:"storage,omitempty"`
+}
+
+// boxNeed is what the instances and the volumes of a Box may use together.
+type boxNeed struct {
+	cluster.Resources
+	StorageBytes int64 `json:"storageBytes"`
 }
 
 // BoxLimitsStatus is a Box's limits next to what its desired revision needs.
@@ -37,7 +47,15 @@ type BoxLimitsStatus struct {
 	BoxLimits
 	// Needed adds up the limits of the workloads at their largest number of
 	// replicas, and of one run of each CronJob.
-	Needed cluster.Resources `json:"needed"`
+	// Storage is the sizes of its volumes, and what each of those instances
+	// may write outside them.
+	Needed boxNeed `json:"needed"`
+	// Volumes are the sizes of the Box's volumes; one without a size is not
+	// among them.
+	Volumes map[string]int64 `json:"volumes,omitempty"`
+	// UnenforcedStorage are the workloads whose files outside volumes are not
+	// limited yet, although the Box has a limit on storage.
+	UnenforcedStorage []string `json:"unenforcedStorage,omitempty"`
 	// Unenforced are the workloads that have no CPU limit yet, although the
 	// Box has one: nothing slows them down until their manifest changes.
 	Unenforced []string `json:"unenforced,omitempty"`
@@ -73,11 +91,27 @@ func (m *Master) GetBoxLimits(box string) (BoxLimitsStatus, error) {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return BoxLimitsStatus{}, err
 	}
-	return limitsStatus(l, &rec.Bundle), nil
+	return m.limitsStatus(l, &rec.Bundle)
 }
 
-func limitsStatus(l BoxLimits, b *manifest.Bundle) BoxLimitsStatus {
-	st := BoxLimitsStatus{BoxLimits: l, Needed: boxNeeds(b)}
+func (m *Master) limitsStatus(l BoxLimits, b *manifest.Bundle) (BoxLimitsStatus, error) {
+	sizes, err := m.volumeSizes()
+	if err != nil {
+		return BoxLimitsStatus{}, err
+	}
+	st := BoxLimitsStatus{BoxLimits: l, Needed: boxNeeds(b, sizes), Volumes: map[string]int64{}}
+	for _, v := range b.Volumes {
+		if n := sizes[v]; n > 0 {
+			st.Volumes[v] = n
+		}
+	}
+	if l.Storage != "" {
+		for _, w := range b.Workloads {
+			if w.Spec.Resources.Limits.Storage == "" {
+				st.UnenforcedStorage = append(st.UnenforcedStorage, w.Name)
+			}
+		}
+	}
 	if l.CPU != "" {
 		for _, w := range b.Workloads {
 			if w.Spec.Resources.Limits.CPU == "" {
@@ -90,7 +124,7 @@ func limitsStatus(l BoxLimits, b *manifest.Bundle) BoxLimitsStatus {
 			}
 		}
 	}
-	return st
+	return st, nil
 }
 
 // SetBoxLimits changes the limits of a Box, also of one that does not exist
@@ -104,7 +138,7 @@ func (m *Master) SetBoxLimits(box string, ch BoxLimitsChange, caller string, now
 		name  string
 		value *string
 		parse func(string) (int64, error)
-	}{{"cpu", ch.CPU, quantity.ParseCPUMillis}, {"memory", ch.Memory, quantity.ParseMemoryBytes}} {
+	}{{"cpu", ch.CPU, quantity.ParseCPUMillis}, {"memory", ch.Memory, quantity.ParseMemoryBytes}, {"storage", ch.Storage, quantity.ParseMemoryBytes}} {
 		if v.value == nil || *v.value == "" {
 			continue
 		}
@@ -124,15 +158,36 @@ func (m *Master) SetBoxLimits(box string, ch BoxLimitsChange, caller string, now
 	if ch.Memory != nil {
 		l.Memory = *ch.Memory
 	}
+	if ch.Storage != nil {
+		l.Storage = *ch.Storage
+	}
 	rec, _, err := m.getBox(box)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return BoxLimitsStatus{}, err
 	}
-	if over := l.exceeded(boxNeeds(&rec.Bundle), cluster.Resources{}); len(over) > 0 {
-		return BoxLimitsStatus{}, fmt.Errorf("%w: revision %d already needs more: %s", ErrBoxLimit, rec.Revision, strings.Join(over, "; "))
+	sizes, err := m.volumeSizes()
+	if err != nil {
+		return BoxLimitsStatus{}, err
+	}
+	set := map[string]int64{}
+	if l.Storage != "" {
+		if set, err = m.sizesFor(rec.Bundle.Volumes, sizes, now); err != nil {
+			return BoxLimitsStatus{}, err
+		}
+		maps.Copy(sizes, set)
+	}
+	if over := l.exceeded(boxNeeds(&rec.Bundle, sizes), boxNeed{}); len(over) > 0 {
+		msg := strings.Join(over, "; ")
+		if ch.Storage != nil && len(set) > 0 {
+			msg += "; volumes without a size would get what they hold plus a fifth, at least 1Gi: " + sizesText(set)
+		}
+		return BoxLimitsStatus{}, fmt.Errorf("%w: revision %d already needs more: %s", ErrBoxLimit, rec.Revision, msg)
+	}
+	if err := m.setVolumeSizes(set, caller, now); err != nil {
+		return BoxLimitsStatus{}, err
 	}
 	l.UpdatedBy, l.UpdatedAt = caller, now.UTC()
-	if l.CPU == "" && l.Memory == "" {
+	if l.none() {
 		l = BoxLimits{}
 		err = m.KV.Delete(boxLimitsKey(box), -1)
 		if errors.Is(err, store.ErrNotFound) {
@@ -142,11 +197,16 @@ func (m *Master) SetBoxLimits(box string, ch BoxLimitsChange, caller string, now
 		raw, _ := json.Marshal(l)
 		_, err = m.KV.Put(boxLimitsKey(box), raw, -1)
 	}
-	return limitsStatus(l, &rec.Bundle), err
+	if err != nil {
+		return BoxLimitsStatus{}, err
+	}
+	return m.limitsStatus(l, &rec.Bundle)
 }
 
+func (l BoxLimits) none() bool { return l.CPU == "" && l.Memory == "" && l.Storage == "" }
+
 // workloadNeeds is what one instance may use. Without a limit, the worker caps
-// memory at the request, and withDefaultCPULimits does so for CPU.
+// memory at the request, and withDefaultLimits does so for CPU.
 func workloadNeeds(s manifest.WorkloadSpec) cluster.Resources {
 	req, lim := amounts(s.Resources.Requests), amounts(s.Resources.Limits)
 	if lim.CPUMillis == 0 {
@@ -160,12 +220,16 @@ func workloadNeeds(s manifest.WorkloadSpec) cluster.Resources {
 
 // boxNeeds is the most that b's instances may use together. The extra
 // instances of a rollout do not count, and a CronJob counts for one run.
-func boxNeeds(b *manifest.Bundle) cluster.Resources {
-	var sum cluster.Resources
+func boxNeeds(b *manifest.Bundle, sizes map[string]int64) boxNeed {
+	var sum boxNeed
+	for _, v := range b.Volumes {
+		sum.StorageBytes += sizes[v]
+	}
 	add := func(s manifest.WorkloadSpec, n int) {
 		r := workloadNeeds(s)
 		sum.CPUMillis += r.CPUMillis * int64(n)
 		sum.MemBytes += r.MemBytes * int64(n)
+		sum.StorageBytes += instanceStorage(s) * int64(n)
 	}
 	for _, w := range b.Workloads {
 		n := w.Spec.Replicas
@@ -182,39 +246,47 @@ func boxNeeds(b *manifest.Bundle) cluster.Resources {
 
 // exceeded says which limits need is over, unless it is no more than had: a
 // Box that is over its limit can still be repaired, moved, and made smaller.
-func (l BoxLimits) exceeded(need, had cluster.Resources) []string {
+func (l BoxLimits) exceeded(need, had boxNeed) []string {
 	var out []string
 	check := func(name, limit string, n, before, most int64, text func(int64) string) {
 		if limit != "" && n > most && n > before {
-			out = append(out, fmt.Sprintf("%s: needs %s, the limit is %s, %s is left beside the current revision",
-				name, text(n), text(most), text(max(0, most-before))))
+			s := fmt.Sprintf("%s: needs %s, the limit is %s", name, text(n), text(most))
+			if before > 0 {
+				s += fmt.Sprintf(", %s is left beside the current revision", text(max(0, most-before)))
+			}
+			out = append(out, s)
 		}
 	}
 	most := amounts(manifest.ResourceList{CPU: l.CPU, Memory: l.Memory})
 	check("cpu", l.CPU, need.CPUMillis, had.CPUMillis, most.CPUMillis, CPUText)
 	check("memory", l.Memory, need.MemBytes, had.MemBytes, most.MemBytes, MemText)
+	storage, _ := quantity.ParseMemoryBytes(l.Storage)
+	check("storage", l.Storage, need.StorageBytes, had.StorageBytes, storage, MemText)
 	return out
 }
 
 // check refuses, as an invalid manifest, a next that needs more than
 // the Box may use.
-func (l BoxLimits) check(cur, next *manifest.Bundle) error {
-	over := l.exceeded(boxNeeds(next), boxNeeds(cur))
+func (l BoxLimits) check(cur, next *manifest.Bundle, sizes, nextSizes map[string]int64) error {
+	over := l.exceeded(boxNeeds(next, nextSizes), boxNeeds(cur, sizes))
 	if len(over) == 0 {
 		return nil
 	}
 	for i, o := range over {
 		over[i] = "Box " + strconv.Quote(next.Box) + " is over its limit: " + o
 	}
-	over = append(over, "a workload counts with its limits at its largest number of replicas (scaling.maxReplicas, at least 2 unless scaling.mode is manual); an operator can change the limit with kt box limit")
+	over = append(over, "a workload counts with its limits at its largest number of replicas (scaling.maxReplicas, at least 2 unless scaling.mode is manual); storage is the sizes of the volumes, and 1Gi for each instance that sets no resources.limits.storage; an operator can change the limit with kt box limit")
 	return &manifest.Error{Problems: over}
 }
 
 // CheckBoxLimits refuses, as an invalid manifest, a bundle that needs more
 // than its Box may use.
-func (m *Master) CheckBoxLimits(b *manifest.Bundle) error {
+//
+// strict: b comes from a manifest, and may not make a volume smaller. Without
+// it, as in a rollback, a volume keeps its size.
+func (m *Master) CheckBoxLimits(b *manifest.Bundle, strict bool) error {
 	l, err := m.boxLimits(b.Box)
-	if err != nil || l.CPU == "" && l.Memory == "" {
+	if err != nil {
 		return err
 	}
 	rec, _, err := m.getBox(b.Box)
@@ -224,16 +296,26 @@ func (m *Master) CheckBoxLimits(b *manifest.Bundle) error {
 	if b, err = m.withAgents(b); err != nil {
 		return err
 	}
-	return l.check(&rec.Bundle, b)
+	_, err = m.checkStorage(&rec.Bundle, b, l, strict, true)
+	return err
 }
 
-// withDefaultCPULimits gives the workloads of b that have no CPU limit one
-// equal to their request, when the Box has a limit on CPU. A workload that is
+// withDefaultLimits gives the workloads of b that have no CPU limit one
+// equal to their request, when the Box has a limit on CPU, and those without
+// one on storage DefaultInstanceStorage, when it has a limit on storage. A workload that is
 // still as in cur is left alone, so a repair, a drain, or a change of another
 // workload does not replace its instances.
-func (l BoxLimits) withDefaultCPULimits(cur, b *manifest.Bundle) *manifest.Bundle {
-	if l.CPU == "" {
+func (l BoxLimits) withDefaultLimits(cur, b *manifest.Bundle) *manifest.Bundle {
+	if l.CPU == "" && l.Storage == "" {
 		return b
+	}
+	fill := func(r *manifest.Resources) {
+		if l.CPU != "" && r.Limits.CPU == "" {
+			r.Limits.CPU = r.Requests.CPU
+		}
+		if l.Storage != "" && r.Limits.Storage == "" {
+			r.Limits.Storage = MemText(DefaultInstanceStorage)
+		}
 	}
 	same := func(a, b manifest.WorkloadSpec) bool {
 		a.Replicas = b.Replicas
@@ -245,14 +327,12 @@ func (l BoxLimits) withDefaultCPULimits(cur, b *manifest.Bundle) *manifest.Bundl
 	out.Workloads, out.CronJobs = slices.Clone(b.Workloads), slices.Clone(b.CronJobs)
 	for i, w := range out.Workloads {
 		was := slices.IndexFunc(cur.Workloads, func(o manifest.Named[manifest.WorkloadSpec]) bool { return o.Name == w.Name })
-		if w.Spec.Resources.Limits.CPU == "" && (was < 0 || !same(cur.Workloads[was].Spec, w.Spec)) {
-			out.Workloads[i].Spec.Resources.Limits.CPU = w.Spec.Resources.Requests.CPU
+		if was < 0 || !same(cur.Workloads[was].Spec, w.Spec) {
+			fill(&out.Workloads[i].Spec.Resources)
 		}
 	}
-	for i, c := range out.CronJobs { // a run is new every time
-		if r := &out.CronJobs[i].Spec.Job.Resources; r.Limits.CPU == "" {
-			r.Limits.CPU = c.Spec.Job.Resources.Requests.CPU
-		}
+	for i := range out.CronJobs { // a run is new every time
+		fill(&out.CronJobs[i].Spec.Job.Resources)
 	}
 	return &out
 }

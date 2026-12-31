@@ -93,6 +93,8 @@ const (
 	// CodeStaleEpoch: a worker report under a control-plane epoch from
 	// before a restore; fetch assignments again.
 	CodeStaleEpoch = "stale_epoch"
+	// CodeMeasuring: a worker counts what volumes hold; try again soon.
+	CodeMeasuring = "measuring"
 )
 
 // Server serves the v1 API for a master.
