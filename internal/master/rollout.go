@@ -1039,6 +1039,10 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	if wait, failure, err := m.provisionVolumes(rec, req, fit, now); err != nil {
 		return mem, "", false, err
 	} else if failure != "" {
+		if m.unheard(list, now) {
+			mem.Reason += "; waiting for the workers to report to this master"
+			return mem, "", false, nil
+		}
 		return mem, failure, false, nil
 	} else if wait != "" {
 		mem.Reason += "; " + wait
@@ -1058,6 +1062,10 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 		}
 	}
 	if len(res.Placements) == 0 && len(res.Unschedulable) > 0 {
+		if m.unheard(list, now) {
+			mem.Reason += "; waiting for the workers to report to this master"
+			return mem, "", false, nil
+		}
 		return mem, unschedulable(len(res.Unschedulable), res.Unschedulable[0].Reasons), false, nil
 	}
 	return mem, "", false, nil
