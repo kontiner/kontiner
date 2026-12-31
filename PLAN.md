@@ -106,7 +106,7 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 ## When a node is lost
 
-**Status: in progress.** Merged: the standby copy ([#100](https://github.com/savana-id/kontiner/pull/100)), traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Built, not merged: failover by an operator. Not built: fencing without an operator, and DRBD.
+**Status: in progress.** Merged: the standby copy ([#100](https://github.com/savana-id/kontiner/pull/100)), traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Built, not merged: failover by an operator ([#101](https://github.com/savana-id/kontiner/pull/101)), and automatic failover. Not built: DRBD.
 
 Today the master stops sending traffic to a node after 30 seconds without a report. It then replaces workloads without volumes. One with volumes waits until an operator runs `kt node fence`, and also for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
@@ -143,9 +143,14 @@ A volume can name one standby node. It is optional: a volume without one behaves
 
 The master cannot tell a dead node from one that is only cut off. If the old node still writes after a failover, the two copies differ and writes are lost. So the old node must stop by itself first.
 
-- [ ] **The node stops itself.** A worker without contact for, say, 20 seconds stops its instances whose volumes have a standby. The master waits longer, say 40 seconds, before it makes the standby active. The wait must cover the time to stop, which is 10 seconds by default and up to 10 minutes with `stopTimeout`.
-- [ ] **A hardware or kernel watchdog** restarts the host if the agent itself hangs. Without it, a stuck agent would stop nothing.
-- [ ] **A master that is down must not stop everything.** There is one master, and today instances keep running without it. If losing the master alone were enough, a restart of the master could stop every such workload in the cluster. So a worker stops only when it reaches neither the master nor the standby node. The master makes a standby active only if that node also has no contact with the active one.
+Built, and turned on per volume with `failover: automatic` ([how](docs/deploy-box.md#fail-over-without-an-operator)):
+
+- [x] **The node stops itself.** A worker stops the instances of such a volume after 20 seconds without an answer, neither from the master nor from the standby node.
+- [x] **A master that is down does not stop everything,** because the standby node can answer too. It answers over the instance network, with the workers' certificates.
+- [x] **The master waits until the node must have stopped.** After 30 seconds of silence it asks the standby node to refuse such answers, which that node does once it had no contact for 20 seconds either. Then the master waits 20 seconds, plus the stop time of the instance, plus 25 seconds for the watchdog and some margin. If the node is heard from before that, nothing happens.
+- [x] **A watchdog** restarts the host within 15 seconds if the agent hangs, or if an instance does not stop. It uses a hardware watchdog if one is free, else `softdog`.
+- [x] **Tried on two VMs.** With the node cut off, it stopped its instance after 20 seconds, 67 seconds before the master switched, and the workload was ready on the other node after 89 seconds. With the agent hung, the watchdog restarted the VM after 14 seconds, and the workload was ready after 90. With only the master stopped for 45 seconds, the workload went on.
+- Not tested: a hardware watchdog, a kernel that hangs, large volumes, and several volumes per workload on real nodes.
 - [ ] **Power off through a cloud API or IPMI** can be added as stronger proof.
 - Workloads with volumes but no standby are not affected: they keep running, as today.
 
@@ -165,6 +170,7 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
   - On the disk of the VM a snapshot took up to 164 ms, and one send 3 s. The disk was too uneven to compare the speed of writes.
   - Not measured: a large volume with many files, and the network between the nodes.
 - [x] Whether the standby copy counts toward the storage limit of the Box. No: the limit covers what the application stores. `kt` shows the space of the copy separately.
+- [x] Whether every volume with a standby fails over by itself. No, only with `failover: automatic`. With the standby on the machine of the master, losing that machine stops the workload on the healthy node, because two nodes have no third one to ask. So the operator chooses per volume.
 - [x] How the standby is chosen, and what happens when it is lost too. The manifest names the node, and the master never picks another. When it is lost, the application goes on, and an alert says that there is no current copy, until the operator names another node.
 
 ### Order
@@ -172,7 +178,7 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 1. [x] The short timeout and the retry in Traefik.
 2. [x] Replace workloads without volumes.
 3. [x] Send only what changed, and keep a standby up to date, with failover by an operator.
-4. [ ] Automatic failover, after tests that cut the network, hang the agent, and stop the master.
+4. [x] Automatic failover, after tests that cut the network, hang the agent, and stop the master.
 5. [ ] DRBD.
 
 ## Gaps with Docker Swarm

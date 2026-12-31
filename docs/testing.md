@@ -36,6 +36,12 @@ Never run them on a cluster that someone depends on.
 3. After 30 seconds, `kt node failover w2` shows the age of the copy. With `--method stop`, `st` starts on `w1` with the file as it was in the copy.
 4. Bring the network back. `w2` stops its old instance. After `kt node unfence w2 --method stop --all` and `kt node uncordon w2` it deletes its old volume, and `kt get vol` shows `w2` as the standby.
 
+With `failover: automatic`, and `kt get vol` showing `automatic failover`:
+
+1. Stop only the master for a minute: `st` keeps running.
+2. Cut `w2` off from everything. After about 20 seconds its log says `guard: stopping`, and after about 90 seconds `st` is ready on `w1`. When the network is back, `w2` becomes the standby by itself.
+3. Move `st` back to `w2`, then hang its agent with `systemctl kill -s STOP kontiner-worker`. The machine restarts within 15 seconds, and `st` starts on `w1`. **This restarts the machine:** use a test VM.
+
 ## 3. Disk pressure
 
 1. Run a Box with an image from a registry on `w2`, and delete the Box. The image stays in the cache.
