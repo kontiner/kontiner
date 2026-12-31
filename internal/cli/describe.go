@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/savana-id/kontiner/internal/client"
 	"github.com/savana-id/kontiner/internal/deploy"
+	"github.com/savana-id/kontiner/sdk"
 )
 
 // description is what `kt describe` shows for every kind but Box: the
@@ -236,10 +238,18 @@ func printDescription(w io.Writer, d *description) {
 		fmt.Fprintln(w, "\nSpec:")
 		writeIndentedYAML(w, d.Spec)
 	}
+	advice, hasAdvice := d.Status["recommendation"].(map[string]any)
+	if hasAdvice {
+		d.Status = maps.Clone(d.Status)
+		delete(d.Status, "recommendation")
+	}
 	if len(d.Status) > 0 {
 		fmt.Fprintln(w, "\nStatus:")
 		raw, _ := json.Marshal(d.Status)
 		writeIndentedYAML(w, raw)
+	}
+	if hasAdvice {
+		printAdvice(w, advice)
 	}
 	if d.Kind != "Workload" && d.Kind != "Node" {
 		return
@@ -275,6 +285,35 @@ func printDescription(w io.Writer, d *description) {
 		fmt.Fprintln(tw, "  "+strings.Join(row, "\t"))
 	}
 	_ = tw.Flush()
+}
+
+// printAdvice prints the recommended CPU and memory of a workload as a manifest
+// has them.
+func printAdvice(w io.Writer, advice map[string]any) {
+	var a sdk.ResourceAdvice
+	raw, _ := json.Marshal(advice)
+	if json.Unmarshal(raw, &a) != nil {
+		return
+	}
+	fmt.Fprintln(w, "\nRecommendation, from the last 7 days:")
+	if !a.Resize {
+		fmt.Fprintln(w, "  Keep the current requests and limits.")
+	} else {
+		list := func(r sdk.Resources) string {
+			var parts []string
+			if r.CPUMillis > 0 {
+				parts = append(parts, fmt.Sprintf("cpu: %dm", r.CPUMillis))
+			}
+			if r.MemBytes > 0 {
+				parts = append(parts, fmt.Sprintf("memory: %dMi", (r.MemBytes+1<<20-1)>>20))
+			}
+			return "{" + strings.Join(parts, ", ") + "}"
+		}
+		fmt.Fprintf(w, "  requests: %s\n  limits: %s\n", list(a.Requests), list(a.Limits))
+	}
+	for _, r := range a.Reasons {
+		fmt.Fprintf(w, "  - %s\n", r)
+	}
 }
 
 func writeIndentedYAML(w io.Writer, raw []byte) {
