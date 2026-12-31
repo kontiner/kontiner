@@ -58,6 +58,16 @@ KONTINER_MASTER_EXTRA_ARGS=--platform-addresses 203.0.113.20,198.51.100.0/28
 
 An application can call its own hostname, and every other hostname that the ingress controller serves: port 443 of the workers that run it is open to tenants. Port 80 is not, so use `https://` in the application. If the ingress controller has another port for HTTPS, workers stay closed to tenants. An Ingress that only your own network should reach needs its own login, since tenants reach it too.
 
+Images follow the same limits, because the worker fetches them. An image of a tenant comes only from a registry on the public internet, on any port, or from port 443 of a worker, a master, or an address in `--platform-addresses`. This also holds where a registry redirects to. Another address fails before anything is sent, with `images of tenants come from there only if an operator allows it`.
+
+If tenants use a registry with a private address, name it in `<data-dir>/registry-tenant-hosts` on **every worker**, before you upgrade. Write one `HOST` for port 443, or `HOST:PORT`, on each line, as in the names of the images. A registry that sends clients to another private host, such as a token server or an S3 storage, needs that host too. Changes need no restart.
+
+```text
+registry.lab.example:5000
+```
+
+A worker that reaches registries through a proxy (`HTTPS_PROXY`) cannot see where the proxy connects to. Make the proxy refuse private addresses, and name it in this file if its own address is private.
+
 ## Manifest additions
 
 Set `spec.labels` on the Box, for example `{project: shop, environment: staging}`. Labels follow revisions. They grant no permissions.

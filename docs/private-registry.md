@@ -116,7 +116,8 @@ pull with the Box Secret. A complete example is the `shop` Box in the
 
 Image references must always name the registry host (`docker.io/acme/app:1`, not
 `acme/app:1`). Registries are reached over HTTPS only. For a registry with a private CA,
-put the CA in `<data-dir>/registry-ca.pem` on each worker.
+put the CA in `<data-dir>/registry-ca.pem` on each worker. For Boxes of tenants, a registry with a
+private address must be allowed on each worker first: see [tenants.md](tenants.md#what-a-tenants-instances-reach).
 
 ## Credentials on the node instead
 
