@@ -43,6 +43,7 @@ func (s *Server) nodeOpRoutes(mux *router) {
 	mux.HandleFunc("POST /api/v1/nodes/{name}/failover", s.requireID(s.failoverNode, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/ingress", s.requireID(s.ingressNode(true), ca.RoleOperator))
 	mux.HandleFunc("DELETE /api/v1/nodes/{name}/ingress", s.requireID(s.ingressNode(false), ca.RoleOperator))
+	mux.HandleFunc("PATCH /api/v1/nodes/{name}/labels", s.requireID(s.labelNode, ca.RoleOperator))
 	mux.HandleFunc("GET /api/v1/restore-hold", s.require(s.restoreHold, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/restore-hold/release", s.requireID(s.releaseHold, ca.RoleOperator))
 }
@@ -62,6 +63,30 @@ func (s *Server) ingressNode(on bool) func(http.ResponseWriter, *http.Request, I
 		s.audit(id, fmt.Sprintf("ingress controller on node %s: %t", n.Name, on))
 		writeJSON(w, http.StatusOK, n)
 	}
+}
+
+// NodeLabelsRequest changes labels of a node. The others stay.
+type NodeLabelsRequest struct {
+	Set    map[string]string `json:"set,omitempty"`
+	Remove []string          `json:"remove,omitempty"`
+}
+
+func (s *Server) labelNode(w http.ResponseWriter, r *http.Request, id Identity) {
+	var req NodeLabelsRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	n, err := s.M.LabelNode(r.PathValue("name"), req.Set, req.Remove)
+	if errors.Is(err, cluster.ErrLabel) {
+		writeErr(w, http.StatusBadRequest, CodeInvalid, err.Error())
+		return
+	}
+	if err != nil {
+		fromError(w, err)
+		return
+	}
+	s.audit(id, fmt.Sprintf("labels of node %s: set %v, removed %v", n.Name, req.Set, req.Remove))
+	writeJSON(w, http.StatusOK, n)
 }
 
 func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, id Identity) {

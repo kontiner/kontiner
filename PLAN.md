@@ -249,10 +249,10 @@ What stood in the way:
 
 ### Choosing nodes
 
-- [ ] **`nodeSelector`** is a requirement: the workload runs only on nodes with these labels, such as `disk: ssd`. The scheduler can already do it, but a manifest cannot ask for it.
-- [ ] **A preference** is not: use a node with this label if there is one, else another.
-- [ ] **Spreading.** The scheduler already prefers nodes with fewer replicas of the workload, among those that it places at the same time. Make it count the replicas that already run.
-- [ ] **Labels** can be set only when a node joins. Add a command to change them.
+- [x] **`nodeSelector`** is a requirement: the workload runs only on nodes with these labels, such as `disk: ssd` ([how](docs/deploy-box.md#choose-the-nodes)). A selector that the node of an existing volume does not meet is refused at apply, because the rollout would stop the instance first.
+- [x] **`nodePreference`** is not: use a node with this label if there is one with room, else another. It counts more than spreading.
+- [x] **Spreading** counts the replicas that already run, not only those placed at the same time.
+- [x] **`kt node label`** shows, sets, and removes the labels of a node. Running instances stay.
 - With tenants, an operator can reserve labels, so that a tenant cannot choose those nodes.
 
 ### One instance on every node

@@ -19,6 +19,8 @@ const nodeOpsUsage = `Usage:
   kt node cordon NAME          No new placements on the node
   kt node uncordon NAME        Schedulable again (clears cordon and drain)
   kt node drain NAME [--wait]  Cordon and move stateless instances elsewhere
+  kt node label NAME [KEY=VALUE ...] [KEY- ...]
+                               Show the labels, set some, or remove some (KEY-)
   kt node ingress NAME [--off] The node may run Traefik too, beside its applications
   kt node fence NAME           Isolate a node suspected to have failed
   kt node failover NAME        What a failover of a lost node's volumes would do
@@ -34,6 +36,8 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 		return 0, false
 	}
 	switch args[0] {
+	case "label":
+		return runNodeLabel(args[1:], stdout, stderr), true
 	case "cordon", "uncordon", "drain", "ingress", "fence", "unfence", "failover":
 	default:
 		return 0, false

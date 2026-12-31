@@ -139,3 +139,23 @@ func TestDrainNodeIsSentOnce(t *testing.T) {
 		t.Errorf("%d calls, %v", calls, err)
 	}
 }
+
+func TestLabelNode(t *testing.T) {
+	cl := startCluster(t)
+	op, ci := cl.client(t, "alice", ca.RoleOperator), cl.client(t, "ci", ca.RoleDeployer)
+	if _, err := ci.LabelNode(t.Context(), "w1", map[string]string{"a": "1"}, nil); !errors.Is(err, sdk.ErrForbidden) {
+		t.Errorf("a deployer: %v", err)
+	}
+	if _, err := op.LabelNode(t.Context(), "ghost", map[string]string{"a": "1"}, nil); !errors.Is(err, sdk.ErrNotFound) {
+		t.Errorf("no such node: %v", err)
+	}
+	if _, err := op.LabelNode(t.Context(), "w1", map[string]string{"a b": "1"}, nil); !errors.Is(err, sdk.ErrInvalid) {
+		t.Errorf("not a label: %v", err)
+	}
+	if _, err := op.LabelNode(t.Context(), "w1", map[string]string{"a": "1", "b": "2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := op.LabelNode(t.Context(), "w1", nil, []string{"a"}); err != nil || len(n.Labels) != 1 || n.Labels["b"] != "2" {
+		t.Errorf("%+v %v", n, err)
+	}
+}

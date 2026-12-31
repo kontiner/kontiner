@@ -6,7 +6,7 @@
 - Not yet: mounting Kontiner Secrets and init profiles. Workloads that use them are reported `Failed` with a clear reason. Syncing from Vault is planned through a separate plugin.
 - ✅ `kt node cordon|uncordon|drain|fence|unfence` (see [Node operations](#node-operations)).
 - ✅ `kt describe node NAME` (status, capacity, and the instances on the node).
-- Not yet: `label`, and moving volumes with `kt` (the [API and the SDK](sdk.md#migrate-an-instance) can).
+- Not yet: moving volumes with `kt` (the [API and the SDK](sdk.md#migrate-an-instance) can).
 
 A worker runs the runtime: it pulls images, prepares the rootfs, sets up namespaces and cgroups, mounts volumes, runs init, and reports status to the master. The NGINX ingress role can be combined with a worker node in an early cluster.
 
@@ -318,6 +318,7 @@ Every command uses an operator identity.
 | --- | --- |
 | `kt node cordon worker-a` | Stop new placements; running instances stay up. |
 | `kt node drain worker-a [--wait]` | Cordon, then run a converge operation for every Box with instances on the node. Stateless replicas are replaced on other nodes (the replacement becomes ready first, per `maxSurge`/`maxUnavailable`) before the old ones stop. Volume-backed instances stay on the node with their data and show as *blocked* until you [migrate](sdk.md#migrate-an-instance) them. `--wait` waits until only blocked instances are left. |
+| `kt node label worker-a disk=ssd gpu-` | Set the label `disk` and remove `gpu`. Without labels it shows those that the node has. [Workloads choose nodes by them](deploy-box.md#choose-the-nodes). |
 | `kt node ingress worker-a [--off]` | Let Traefik run on the node too, or no longer: see [an entrance that survives a lost node](networking.md#an-entrance-that-survives-a-lost-node). |
 | `kt node uncordon worker-a` | Return the node to the pool: clear cordon and drain. A fenced node stays unscheduled until it is unfenced. |
 | `kt node fence worker-a` | Isolate a node suspected of failing: the fence epoch goes up so the node's reports and requests are rejected, and the agent stops every instance as soon as it reconnects. The instances and volumes the node holds are recorded. Stateless replicas are replaced on other nodes at once; volume-backed instances are **not**, because a partitioned node may still be writing. |

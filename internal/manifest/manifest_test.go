@@ -343,3 +343,21 @@ func TestLiveness(t *testing.T) {
 	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    liveness: {path: /live, port: 80}\n    image:", 1)
 	expectProblem(t, "in a CronJob", job, "job takes no")
 }
+
+func TestNodeLabels(t *testing.T) {
+	m := "    - {kind: Workload, name: web}\n"
+	b, err := Parse(strings.NewReader(box(m) + workload("web", "  nodeSelector: {disk: ssd, gpu: true, zone: 1}\n  nodePreference: {rack: \"\"}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := b.Workloads[0].Spec
+	if s.NodeSelector["gpu"] != "true" || s.NodeSelector["zone"] != "1" || len(s.NodeSelector) != 3 || len(s.NodePreference) != 1 {
+		t.Errorf("%v %v", s.NodeSelector, s.NodePreference)
+	}
+	expectProblem(t, "key", box(m)+workload("web", "  nodeSelector: {\"a b\": x}\n"), "nodeSelector: invalid label: key")
+	expectProblem(t, "value", box(m)+workload("web", "  nodePreference: {a: \"x y\"}\n"), "nodePreference: invalid label: value")
+	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    nodeSelector: {disk: ssd}\n    image:", 1)
+	if _, err := Parse(strings.NewReader(job)); err != nil {
+		t.Errorf("in a CronJob: %v", err)
+	}
+}

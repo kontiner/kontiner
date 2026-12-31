@@ -49,7 +49,7 @@ Usage:
   kt master restore     Restore the state from a backup (master stopped)
   kt node token create  Issue a worker enrollment token
   kt node join          Enroll this worker with a master (then: kt worker run)
-  kt node drain NAME    Cordon and move instances away (also: cordon, uncordon, ingress, fence, unfence)
+  kt node drain NAME    Cordon and move instances away (also: cordon, uncordon, label, ingress, fence, unfence)
   kt restore status     The hold after a control-plane restore (also: release [--force])
   kt context add NAME   Save an API server and identity (also: use, remove, list)
   kt box init [NAME]    Write a sample Box (Gitea web UI + PostgreSQL) to box.yaml

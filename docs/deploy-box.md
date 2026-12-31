@@ -419,6 +419,25 @@ spec:
 
 Workers need this version for both.
 
+### Choose the nodes
+
+Give nodes [labels](setup-worker.md#node-operations), and name them in a Workload or in the `job` of a CronJob:
+
+```sh
+kt node label worker-a disk=ssd
+```
+
+```yaml
+spec:
+  nodeSelector: { disk: ssd }      # required: only nodes with all of these labels
+  nodePreference: { zone: home }   # wanted: nodes with these labels first, others when those are full
+```
+
+- **`nodeSelector`** is never relaxed. An apply with a new selector that no node meets is refused. When the nodes with the labels have no room, an update waits until its `progressDeadline`, and the running instances stay. Changing it replaces the instances. If a volume of the workload is on a node without the labels, or its standby copy is, the change is refused.
+- **`nodePreference`** counts more than spreading: with one preferred node, all replicas go there until it is full. With several labels, nodes with more of them come first. Changing it replaces nothing and is for new instances only.
+- **Without either,** a new instance goes to the node with the fewest replicas of its workload, and then to the one with the most free CPU.
+- **Running instances stay** when the labels of their node change. They follow at the next change that replaces them, such as `kt rollout restart`.
+
 ### When a node is gone
 
 The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer. With most replicas on the lost node, some requests find none that works in those tries: with 3 of 4 there, 4% failed in a test, until the 30 seconds were over.

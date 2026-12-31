@@ -55,3 +55,21 @@ func TestBoxLimitsAPI(t *testing.T) {
 		t.Errorf("deployer reads another Box: %d", code)
 	}
 }
+
+func TestNodeSelectorRefusalAPI(t *testing.T) {
+	e := newEnv(t)
+	e.join("w1")
+	op := e.role("alice", ca.RoleOperator)
+	doc := strings.Replace(strings.Replace(webManifest, "IMAGE", "1", 1), "  replicas: 2\n", "  replicas: 2\n  nodeSelector: {disk: ssd}\n", 1)
+	for _, query := range []string{"", "?dryRun=true&preview=true"} {
+		if code, body := e.apply(op, doc, "", query); code != http.StatusBadRequest || !strings.Contains(string(body), "no node has disk=ssd") {
+			t.Errorf("apply%s: %d %s", query, code, body)
+		}
+	}
+	if code, out := e.do(op, "PATCH", "/api/v1/nodes/w1/labels", NodeLabelsRequest{Set: map[string]string{"disk": "ssd"}}); code != http.StatusOK {
+		t.Fatalf("label: %d %v", code, out)
+	}
+	if code, body := e.apply(op, doc, "", ""); code != http.StatusAccepted {
+		t.Errorf("apply: %d %s", code, body)
+	}
+}
