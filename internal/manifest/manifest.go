@@ -58,7 +58,16 @@ type Member struct {
 	Size string `yaml:"size,omitempty" json:"size,omitempty"`
 	// Standby is the node that a Volume is copied to all the time.
 	Standby string `yaml:"standby,omitempty" json:"standby,omitempty"`
+	// Failover of a Volume with a standby: FailoverManual (also when it is
+	// empty) or FailoverAutomatic.
+	Failover string `yaml:"failover,omitempty" json:"failover,omitempty"`
 }
+
+// Values of Member.Failover.
+const (
+	FailoverManual    = "manual"
+	FailoverAutomatic = "automatic"
+)
 
 // SizeNone removes the size of a volume.
 const SizeNone = "none"
@@ -863,6 +872,13 @@ func validate(b *Bundle, p *problems) {
 				p.add(where, "member %s: only a Volume has a standby", key)
 			} else if err := cluster.ValidateNodeName(m.Standby); err != nil {
 				p.add(where, "member %s: standby: %v", key, err)
+			}
+		}
+		if f := m.Failover; f != "" {
+			if f != FailoverManual && f != FailoverAutomatic {
+				p.add(where, "member %s: failover must be manual or automatic", key)
+			} else if m.Standby == "" {
+				p.add(where, "member %s: failover needs a standby", key)
 			}
 		}
 		if m.Kind == "Volume" {

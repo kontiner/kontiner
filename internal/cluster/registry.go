@@ -151,6 +151,9 @@ type Report struct {
 	Usage *NodeUsage
 	// VolumeUsage replaces what was recorded, as Usage does.
 	VolumeUsage map[string]VolumeUsage
+	// Guarded and GuardError replace what was recorded.
+	Guarded    []string
+	GuardError string
 }
 
 // ErrFenced means the node is fenced or presented a stale fence epoch.
@@ -170,6 +173,7 @@ func (r *NodeRegistry) ApplyReport(name string, rep Report) (Node, error) {
 		}
 		n.FreeDiskBytes, n.DiskPressure, n.Usage = rep.FreeDiskBytes, rep.DiskPressure, rep.Usage
 		n.VolumeUsage = rep.VolumeUsage
+		n.Guarded, n.GuardError = rep.Guarded, rep.GuardError
 		n.LastHeartbeat = rep.At.UTC()
 		if rep.Volumes != nil {
 			n.Volumes = append([]string{}, rep.Volumes...)
@@ -188,6 +192,14 @@ func (r *NodeRegistry) ApplyReport(name string, rep Report) (Node, error) {
 func (r *NodeRegistry) ReportDisk(name string, freeBytes int64, pressure bool) (Node, error) {
 	return r.update(name, func(n *Node) error {
 		n.FreeDiskBytes, n.DiskPressure = freeBytes, pressure
+		return nil
+	})
+}
+
+// SetGuarded replaces the volumes that the node is taken to guard.
+func (r *NodeRegistry) SetGuarded(name string, volumes []string) (Node, error) {
+	return r.update(name, func(n *Node) error {
+		n.Guarded = volumes
 		return nil
 	})
 }
