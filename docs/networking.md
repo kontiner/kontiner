@@ -288,6 +288,8 @@ spec:
   tlsRef: notes-tls
 ```
 
+**A hostname with its path belongs to one Box.** An apply that takes one which another Box has is refused, also as a dry run or a rollback. It is free again when that Box gives it up or is deleted. Boxes can share a hostname with different paths, such as `/` and `/api`. Boxes that already share the same one from before this check keep it, and `kt describe box` warns about it, because requests can go to either.
+
 ### Installing Traefik
 
 Traefik serves **every** Ingress of every Box. Install it once from an operator's machine:
