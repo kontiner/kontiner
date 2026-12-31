@@ -106,7 +106,7 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 ## When a node is lost
 
-**Status: in progress.** Merged: the standby copy ([#100](https://github.com/savana-id/kontiner/pull/100)), traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Built, not merged: failover by an operator ([#101](https://github.com/savana-id/kontiner/pull/101)), and automatic failover. Not built: DRBD.
+**Status: in progress.** Merged: the standby copy ([#100](https://github.com/savana-id/kontiner/pull/100)), traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Also merged: failover by an operator ([#101](https://github.com/savana-id/kontiner/pull/101)), and automatic failover ([#102](https://github.com/savana-id/kontiner/pull/102)). Not built: DRBD.
 
 Today the master stops sending traffic to a node after 30 seconds without a report. It then replaces workloads without volumes. One with volumes waits until an operator runs `kt node fence`, and also for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
@@ -240,7 +240,7 @@ Today there is one. While it is down, applications keep running, but nothing can
 
 What stands in the way today:
 
-- Embedded etcd is built for one member: it listens only on a local socket, and its timing suits a single member. Traffic between members needs mutual TLS.
+- [x] Embedded etcd was built for one member. It can now be one of several, which talk over mutual TLS. Their certificates come from a CA of their own, because a member can change the whole state: no certificate of a worker or an operator gets in. Nothing uses this yet: there is no option of `kt master serve` for it until the leader is built, since two masters without one would both place instances.
 - The CA's private key, the key that encrypts Secrets, and the join tokens are files on the master's disk. The tokens can move to etcd. The two keys must be copied to each master in a safe way, never in plain text through etcd.
 - Workers hear of changes through a feed in the memory of one master. Each master must follow etcd instead.
 - Moving a volume passes through the memory of one master, so both workers must reach the same one.
