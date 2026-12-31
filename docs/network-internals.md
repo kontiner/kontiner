@@ -343,7 +343,14 @@ table inet kontiner_nat {
 }
 ```
 
-**Connection tracking.** In both modes, every NodePort connection uses entries in the kernel's connection tracking table, and the kernel keeps a finished one for up to two minutes. Many short connections could fill the table, and the kernel then drops new connections on the whole host. The table `inet kontiner_ct` gives finished NodePort connections a timeout of a few seconds instead (`ct timeout set "proxied4"`, with `time_wait: 2s`), on the worker that takes the connection and on the one running the instance. Unanswered connections are forgotten after 3 seconds (`syn_sent: 3s`), so that a retry is not sent to an instance whose node is gone. See how full the table is:
+**UDP.** Ports of Services with `protocol: udp` always go through the agent, which keeps a session for each client address and port, with a socket of its own to the instance. It ends the sessions of an endpoint as soon as that leaves the plan:
+
+```sh
+ss -lunp | grep ':30053 '                # the agent listens, on IPv4 and IPv6
+ss -unp dst 10.88.0.0/16                 # its sessions, by instance
+```
+
+**Connection tracking.** In both modes, every TCP NodePort connection uses entries in the kernel's connection tracking table, and the kernel keeps a finished one for up to two minutes. Many short connections could fill the table, and the kernel then drops new connections on the whole host. The table `inet kontiner_ct` gives finished NodePort connections a timeout of a few seconds instead (`ct timeout set "proxied4"`, with `time_wait: 2s`), on the worker that takes the connection and on the one running the instance. Unanswered connections are forgotten after 3 seconds (`syn_sent: 3s`), so that a retry is not sent to an instance whose node is gone. See how full the table is:
 
 ```sh
 cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max

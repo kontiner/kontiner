@@ -65,7 +65,7 @@ The installer then:
 | `--no-btrfs-image` | | Don't create an image; fail if the data directory is not on Btrfs. |
 
 The image size is not fixed: [resize it later](#resize-the-btrfs-image) without reinstalling.
-| `--open-nodeports` | | Also open the NodePort range `30000-32767/tcp` in ufw. |
+| `--open-nodeports` | | Also open the NodePort range `30000-32767` in ufw, for TCP and UDP. |
 | `--no-firewall` | | Leave ufw untouched (see [Host firewall](networking.md#host-firewall)). |
 | `--version vX.Y.Z` | latest release | Match the master's version (`kt version` on the master). |
 

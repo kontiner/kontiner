@@ -183,14 +183,14 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ## Gaps with Docker Swarm
 
-**Status: in progress.** [Applications that hang](#applications-that-hang) and [more than one Traefik](#an-entrance-that-survives-a-lost-node) are merged ([#99](https://github.com/savana-id/kontiner/pull/99)). The rest is designed, not built. In the order to work on them. A lost node is [above](#when-a-node-is-lost).
+**Status: built.** [Applications that hang](#applications-that-hang) and [more than one Traefik](#an-entrance-that-survives-a-lost-node) are merged ([#99](https://github.com/savana-id/kontiner/pull/99)). In the order they were worked on. A lost node is [above](#when-a-node-is-lost).
 
 1. [x] [More than one Traefik](#an-entrance-that-survives-a-lost-node)
 2. [x] [Applications that hang](#applications-that-hang)
-3. [ ] [Several masters](#several-masters)
-4. [ ] [Choosing nodes in a manifest](#choosing-nodes)
-5. [ ] [One instance on every node](#one-instance-on-every-node)
-6. [ ] [UDP](#udp)
+3. [x] [Several masters](#several-masters)
+4. [x] [Choosing nodes in a manifest](#choosing-nodes)
+5. [x] [One instance on every node](#one-instance-on-every-node)
+6. [x] [UDP](#udp)
 
 ### An entrance that survives a lost node
 
@@ -263,8 +263,8 @@ What stood in the way:
 
 ### UDP
 
-- [ ] A Service can have `protocol: udp`, inside the Box, with `shareWith`, and as a NodePort.
-- The kernel forwarding, the firewall rules, and the connection tracking are written for TCP, and need UDP beside it. The NodePort proxy, which hosts with a firewall such as ufw use, needs its own UDP path.
+- [x] A Service can have `protocol: udp`, inside the Box, with `shareWith`, and as a NodePort ([how](docs/networking.md#udp)).
+- A UDP NodePort always goes through the proxy of the worker, not the kernel. The kernel remembers the instance for as long as a client keeps sending, so it would send to one that is gone.
 - Not through Traefik at first. A UDP packet carries no hostname, so every application would need its own port.
 
 ## Autoscaling
