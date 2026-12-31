@@ -28,8 +28,11 @@ type boxInitParams struct {
 }
 
 func runBox(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "limit" {
+		return runBoxLimit(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "init" {
-		fmt.Fprintln(stderr, "Usage: kt box init [NAME] [-f FILE] [--host HOST] [--node-port PORT] [--force]")
+		fmt.Fprintln(stderr, "Usage: kt box init [NAME] [-f FILE] [--host HOST] [--node-port PORT] [--force]\n       kt box limit NAME [--cpu CPU] [--memory MEMORY]")
 		return deploy.ExitInvalid
 	}
 	return runBoxInit(args[1:], stdout, stderr)

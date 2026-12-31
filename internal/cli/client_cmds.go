@@ -23,6 +23,7 @@ import (
 	"github.com/savana-id/kontiner/internal/client"
 	"github.com/savana-id/kontiner/internal/deploy"
 	"github.com/savana-id/kontiner/internal/manifest"
+	"github.com/savana-id/kontiner/internal/master"
 )
 
 // pollInterval is how often --wait polls the operation; tests shorten it.
@@ -575,12 +576,13 @@ func runDelete(args []string, stdout, stderr io.Writer) int {
 }
 
 type boxDescription struct {
-	Name                  string `json:"name"`
-	Revision              int64  `json:"revision"`
-	LastSucceededRevision int64  `json:"lastSucceededRevision"`
-	LastOperation         string `json:"lastOperation"`
-	LastOperationPhase    string `json:"lastOperationPhase"`
-	LastOperationReason   string `json:"lastOperationReason"`
+	Name                  string                  `json:"name"`
+	Revision              int64                   `json:"revision"`
+	LastSucceededRevision int64                   `json:"lastSucceededRevision"`
+	LastOperation         string                  `json:"lastOperation"`
+	LastOperationPhase    string                  `json:"lastOperationPhase"`
+	LastOperationReason   string                  `json:"lastOperationReason"`
+	Limits                *master.BoxLimitsStatus `json:"limits"`
 	Members               []struct {
 		Kind, Name, Phase, Reason string
 	} `json:"members"`
@@ -613,6 +615,10 @@ func printDescribe(w io.Writer, raw []byte, now time.Time) {
 		st.Name, st.Revision, last, st.LastOperation, st.LastOperationPhase)
 	if st.LastOperationReason != "" {
 		fmt.Fprintf(w, "Reason:           %s\n", st.LastOperationReason)
+	}
+	if st.Limits != nil {
+		fmt.Fprintln(w)
+		printBoxLimits(w, *st.Limits)
 	}
 	dash := func(s string) string {
 		if s == "" {

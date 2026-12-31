@@ -58,6 +58,7 @@ var routeRoles = map[string]string{
 	"POST /api/v1/instances/{id}/migrate": "operator",
 	"GET /api/v1/migrations/{id}":         "operator",
 	"DELETE /api/v1/boxes/{name}":         "operator",
+	"PATCH /api/v1/boxes/{name}/limits":   "operator",
 	"POST /api/v1/boxes/{name}/delete":    "operator",
 	"POST /api/v1/exec":                   "operator",
 	"POST /api/v1/exec/session":           "operator",
@@ -72,6 +73,7 @@ var routeRoles = map[string]string{
 
 	"POST /api/v1/apply":                                              "operator deployer",
 	"GET /api/v1/boxes":                                               "operator deployer",
+	"GET /api/v1/boxes/{name}/limits":                                 "operator deployer",
 	"GET /api/v1/boxes/{name}/manifest":                               "operator deployer",
 	"GET /api/v1/boxes/{name}":                                        "operator deployer",
 	"GET /api/v1/boxes/{name}/revisions":                              "operator deployer",

@@ -112,6 +112,9 @@ func TestDynamic(t *testing.T) {
 	if _, ok := r["blog_api-tls"]; ok {
 		t.Error("a host without a certificate got an HTTPS router")
 	}
+	if m := r["shop_web-tls"].Middlewares; len(m) != 1 || m[0] != "kontiner-retry" || d.HTTP.Middlewares[m[0]] == nil {
+		t.Errorf("a route with two instances does not try the other one: %v", m)
+	}
 	if s := d.HTTP.Services["shop_web"].LoadBalancer.Servers; len(s) != 2 || s[0].URL != "http://10.88.1.2:8080" {
 		t.Errorf("servers %+v", s)
 	}
@@ -127,5 +130,28 @@ func TestDynamic(t *testing.T) {
 	}
 	if _, err := LoadedGeneration([]byte(`{"headers":{}}`)); err == nil {
 		t.Error("missing generation accepted")
+	}
+}
+
+// Traefik refuses "routers": {}, and so would keep the last route after its
+// Ingress is gone.
+func TestDynamicWithoutRoutes(t *testing.T) {
+	raw, err := Dynamic(master.IngressConfig{Generation: 3}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		HTTP map[string]map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range d.HTTP {
+		if len(m) == 0 {
+			t.Errorf("%s is empty: %s", name, raw)
+		}
+	}
+	if gen, err := LoadedGeneration(d.HTTP["middlewares"][GenerationMiddleware]); err != nil || gen != 3 {
+		t.Errorf("generation %d %v", gen, err)
 	}
 }

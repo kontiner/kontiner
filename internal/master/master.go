@@ -59,6 +59,9 @@ type Master struct {
 	// sched serializes placement: choosing nodes reads the free capacity
 	// of every node, so two Boxes placed at once must not both take it.
 	sched sync.Mutex
+	// limits keeps a Box's limits as they are from the check of a new
+	// revision until it is recorded.
+	limits sync.Mutex
 	// kick, when a Controller runs, queues a Box whose state changed.
 	kick atomic.Pointer[func(box string)]
 	// objWatch wakes the watchers of plugin objects (WatchObjects).

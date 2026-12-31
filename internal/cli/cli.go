@@ -51,6 +51,7 @@ Usage:
   kt restore status     The hold after a control-plane restore (also: release [--force])
   kt context add NAME   Save an API server and identity (also: use, remove, list)
   kt box init [NAME]    Write a sample Box (Gitea web UI + PostgreSQL) to box.yaml
+  kt box limit NAME     Show or set the most CPU and memory a Box may ask for
   kt run IMAGE BOX      Run an image as a new Box, without a manifest (--port, -e, --print)
   kt apply -f FILE      Apply a Box manifest (--dry-run, --wait, --output json)
   kt operation wait ID  Follow an operation (also: get, abort)

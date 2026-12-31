@@ -4,8 +4,8 @@ See [TASK.md](TASK.md) for the active checklist and [PLAN.md](PLAN.md) for desig
 
 ## Now: reliability
 
-**In progress.** [Updates without failed requests](PLAN.md#updates-without-failed-requests)
-come first. We reproduced HTTP 502 errors during single-replica updates.
+**Done.** [Updates without failed requests](docs/deploy-box.md#how-a-rollout-works)
+came first. We reproduced HTTP 502 errors during single-replica updates.
 The old instance now stays available until Traefik confirms the route change
 ([checklist](TASK.md#implement-the-handoff)). No request failed in 24 rollouts
 of the [Ingress regression test](TASK.md#verify-the-fix), nor in 10 across two

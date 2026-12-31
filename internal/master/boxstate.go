@@ -68,6 +68,8 @@ type BoxStatus struct {
 	Instances []InstanceView  `json:"instances"`
 	// Events is what happened to the Box, oldest first.
 	Events []BoxEvent `json:"events"`
+	// Limits is nil when the Box has none.
+	Limits *BoxLimitsStatus `json:"limits,omitempty"`
 }
 
 func boxStateKey(box string) string { return "boxstate/" + box }
@@ -114,6 +116,12 @@ func (m *Master) GetBoxStatus(box string) (BoxStatus, error) {
 		return BoxStatus{}, err
 	}
 	out := BoxStatus{BoxRecord: rec, BoxState: st, Instances: []InstanceView{}}
+	if l, err := m.boxLimits(box); err != nil {
+		return BoxStatus{}, err
+	} else if l != (BoxLimits{}) {
+		s := limitsStatus(l, &rec.Bundle)
+		out.Limits = &s
+	}
 	all, _, err := m.assignments()
 	if err != nil {
 		return BoxStatus{}, err

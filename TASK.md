@@ -2,11 +2,11 @@
 
 [Roadmap](ROADMAP.md) · [Design and priorities](PLAN.md)
 
-## In progress · [CLAUDE] Kontiner · Keep Ingress traffic flowing during updates
+## Done · [CLAUDE] Kontiner · Keep Ingress traffic flowing during updates
 
 A client should be able to send requests throughout a single-replica update.
 The old instance must keep serving while Traefik still routes requests to it.
-See the [rollout design](PLAN.md#updates-without-failed-requests).
+See the [rollout design](docs/deploy-box.md#how-a-rollout-works).
 
 ### Reproduce the failure
 
@@ -31,7 +31,7 @@ The fix should wait for route confirmation instead of sleeping for seven seconds
 - [x] Repeat the baseline scenario with Docker running. Confirm the smoke test runs, reaches the replacement and reports zero failed requests on every rollout.
 - [x] Document the timeout and single-writer exception.
 - [x] Test on two nodes with real containers, and with requests that take long.
-- [ ] Merge the fix with its tests and documentation.
+- [x] Merge the fix with its tests and documentation ([#94](https://github.com/savana-id/kontiner/pull/94)).
 
 On 30 December 2026, none of 24 rollouts with the fix had a failed request.
 The old instance stopped within about 0.1 seconds after Traefik loaded the new route.
