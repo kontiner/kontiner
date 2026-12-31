@@ -1,6 +1,6 @@
 # Networking and Services
 
-**Status**: Internal instance IPs, internal DNS, NodePort Services, and Services shared between Boxes are available (✅, KON-3.4/3.5). Ingress is served by a single Traefik installed with `kt setup traefik` (see [Ingress](#ingress-public-and-tls)); it has not been tested on a real cluster yet. Service-name DNS (`*.svc.kontiner.internal`) is still a design; see [DESIGN.md](../DESIGN.md).
+**Status**: Internal instance IPs, internal DNS, NodePort Services, and Services shared between Boxes are available (✅, KON-3.4/3.5). Ingress is served by Traefik, on one node or [several](#an-entrance-that-survives-a-lost-node), installed with `kt setup traefik` (see [Ingress](#ingress-public-and-tls)); it has not been tested on a real cluster yet. Service-name DNS (`*.svc.kontiner.internal`) is still a design; see [DESIGN.md](../DESIGN.md).
 
 How this is built from bridges, network namespaces, veth pairs, routes, and nftables, with the Linux commands to inspect each part: [Network internals](network-internals.md).
 
@@ -259,7 +259,7 @@ spec:
 
 ### Installing Traefik
 
-A single Traefik serves **every** Ingress of every Box. Install it once from an operator's machine:
+Traefik serves **every** Ingress of every Box. Install it once from an operator's machine:
 
 ```sh
 kt setup traefik                     # host ports 80 and 443
@@ -267,7 +267,7 @@ kt setup traefik --http-port 8080 --https-port 8443
 kt setup traefik --print             # print the manifest without applying it
 ```
 
-- Traefik runs in the system Box `traefik` (operators only), on `master-worker-node` if the cluster has one.
+- Traefik runs in the system Box `traefik` (operators only), on `master-worker-node` if the cluster has one, and on [other nodes that you name](#an-entrance-that-survives-a-lost-node).
 - The worker running Traefik opens the HTTP and HTTPS ports on its address and forwards them to Traefik with a PROXY protocol header, so Traefik's logs record the real client address. Point the DNS of every Ingress host at that worker's address.
 - Traefik reads its routes from the master (`GET /api/v1/ingress/traefik`, Traefik's HTTP provider, mTLS with an `ingress` role identity that may only read those routes). New Ingresses, changed backends, and new certificates take effect without a restart, within a few seconds.
 - Safe to rerun: the identity and ports from the previous install are kept, and an unchanged Box restarts nothing. If the API in your context uses a loopback address, pass `--master-url https://ADDRESS:9433`.
@@ -323,12 +323,98 @@ Boxes are isolated from each other on the instance network. Besides [shared Serv
 
 ### Configuration acknowledgement
 
-Every route change raises a generation number. The agent on the worker running Traefik reads from Traefik's API which generation is active, then acknowledges it to the master. A Box rollout with a new Ingress is `Succeeded` once the generation that routes that Ingress is active in Traefik. An instance that is to stop also waits for this, for at most 15 seconds: see [rollouts](deploy-box.md). Until it stops, the firewall still lets Traefik reach it.
+Every route change raises a generation number. The agent on the worker running Traefik reads from Traefik's API which generation is active, then acknowledges it to the master. A Box rollout with a new Ingress is `Succeeded` once the generation that routes that Ingress is active in every Traefik. An instance that is to stop also waits for this, for at most 15 seconds: see [rollouts](deploy-box.md). Until it stops, the firewall still lets Traefik reach it.
 
 ## During a move
 
 A Service's address stays stable when a workload moves to another worker. The old endpoint is removed from the backends before the new instance is published; the new backend appears after readiness.
 
-## Ingress HA (optional)
+## An entrance that survives a lost node
 
-This version runs a single Traefik. For two Traefiks later, both read the same routes from the master, and a floating IP or an external load balancer picks a healthy one. The first version supports HTTP(S).
+With one Traefik, no Ingress works while its node is down. Run it on two or three nodes, and let one address move between them.
+
+### Traefik on more nodes
+
+```sh
+kt node ingress worker-a          # worker-a may run Traefik too, beside its applications
+kt node ingress worker-b
+kt node ingress worker-b --off    # not any more
+kt get instances --box traefik    # one on each
+```
+
+- Traefik runs once on `master-worker-node`, if the cluster has one, and once on each marked node. The master keeps that number: when a marked node is drained or fenced, its Traefik goes away, and it comes back with `kt node uncordon`.
+- Without `master-worker-node` and without a marked node, one Traefik runs on any node. Once a node is marked, Traefik runs only on marked nodes.
+- Every Traefik has the same routes and certificates. Each node opens the HTTP and HTTPS ports for its own Traefik only, so a check on the port of a node tells whether that Traefik works.
+- New routes count as applied once every ready Traefik on a node that reports has them.
+- After an upgrade from a version with a single Traefik, run `kt setup traefik` again. An update then starts the new Traefik on each node before the old one stops. It needs room for one more Traefik (100m CPU, 64Mi memory).
+
+### One address that moves, on your own network
+
+The nodes share a virtual IP with VRRP. [keepalived](https://www.keepalived.org/) does this. It is not part of Kontiner and runs on the hosts:
+
+```
+Internet ── public IP on the router ── ports 80 and 443 ── virtual IP 192.168.1.100
+                                                            │ held by one node at a time
+                                                  Traefik on worker-a, worker-b, ...
+```
+
+1. Choose a free address in the LAN of the nodes, outside the range that DHCP gives out. All nodes must be in the same LAN segment.
+2. On each node with Traefik, install it (`sudo apt install keepalived curl`) and write `/etc/keepalived/keepalived.conf`, the same on all of them. Change the interface, the address, and the port if Traefik does not use 80:
+
+   ```
+   global_defs {
+       enable_script_security
+       script_user nobody
+   }
+   vrrp_script traefik {
+       script "/usr/bin/curl -s -o /dev/null -m 1 http://127.0.0.1:80/"
+       interval 1
+       fall 2
+       rise 1
+   }
+   vrrp_instance kontiner {
+       state BACKUP
+       nopreempt
+       interface eth0
+       virtual_router_id 51
+       priority 100
+       advert_int 1
+       virtual_ipaddress {
+           192.168.1.100/24
+       }
+       track_script {
+           traefik
+       }
+   }
+   ```
+
+3. `sudo systemctl restart keepalived`. `ip -br address` shows the address on one node.
+4. Point the DNS of the Ingress hosts, or the port forwarding of the router, at the virtual IP.
+
+What to know about it:
+
+- The check makes a node give the address up also when only its Traefik is down. Any HTTP answer counts, also 404. A Traefik without routes is not ready and gets no connections, so its node does not hold the address.
+- The check adds a line per second to Traefik's access log on each node. They have no Ingress name.
+- With `nopreempt` the address stays where it is when the other node returns, which saves a second interruption.
+- `virtual_router_id` must be unique in the LAN segment.
+- The nodes must accept VRRP (IP protocol 112) from each other. With ufw, add `-A ufw-before-input -p 112 -j ACCEPT` before the `COMMIT` line in `/etc/ufw/before.rules`, then run `sudo ufw reload`.
+- Open connections break when the address moves. Clients connect again.
+- The router is still a single point of failure, and so is its line to the Internet.
+
+Measured on two VMs with a new HTTPS connection every 50 ms, one run each:
+
+| Event | Failed requests | Time with failures |
+|---|---|---|
+| Traefik replaced on both nodes (an update) | 1 of 497 | one request |
+| Traefik killed on the node with the address, while the master was down | 47 of 239 | 2.3 s |
+| The node with the address lost power | 46 of 894 | 2.3 s |
+
+In the last run the application had its instances on the other node. For what happens to those on the lost node, see [when a node is gone](deploy-box.md#when-a-node-is-gone).
+
+### At a hosting provider
+
+An address often cannot move with VRRP there. Use the floating IP or the load balancer of the provider, with an HTTP check on port 80 of each node with Traefik.
+
+### While the master is down
+
+Every running Traefik keeps its routes. Workers start nothing without the master, so a Traefik that ends meanwhile, or whose node restarts, returns only with the master. The address moves to a node where Traefik still runs.
