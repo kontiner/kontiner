@@ -153,8 +153,8 @@ func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
 type nextState struct {
 	bundle   *manifest.Bundle
 	declared map[string]int
-	sizes    map[string]int64  // of volumes, that change
-	standbys map[string]string // of volumes, that change
+	sizes    map[string]int64         // of volumes, that change
+	standbys map[string]standbyChoice // of volumes, that change
 	digest   string
 	changed  bool
 }

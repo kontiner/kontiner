@@ -30,11 +30,14 @@ var ErrFailover = errors.New("failover is not possible")
 
 // failover is the last one of a volume.
 type failover struct {
-	From       string    `json:"from"`
-	Epoch      uint64    `json:"epoch"`      // of the fence of From
-	Generation uint64    `json:"generation"` // of the volume since
-	At         time.Time `json:"at"`
-	By         string    `json:"by,omitempty"`
+	From       string `json:"from"`
+	Generation uint64 `json:"generation"` // of the volume since
+	// Epoch is that of the fence of From: instances placed there before are
+	// gone. An automatic failover fences nothing, and lists them.
+	Epoch     uint64    `json:"epoch,omitempty"`
+	Instances []string  `json:"instances,omitempty"`
+	At        time.Time `json:"at"`
+	By        string    `json:"by,omitempty"`
 	// Promoting is true until the new node reports the volume.
 	Promoting bool   `json:"promoting,omitempty"`
 	Error     string `json:"error,omitempty"` // of the last attempt
@@ -210,38 +213,12 @@ func (m *Master) FailoverNode(name, method, caller string, now time.Time) (Failo
 	if err != nil {
 		return p, err
 	}
-	copies, err := listJSON[standbyCopy](m.KV, standbyCopyPrefix)
-	if err != nil {
-		return p, err
-	}
 	for _, v := range p.Volumes {
 		if v.Blocked != "" {
 			continue
 		}
-		from, moved, err := volume.LoadOwnership(m.KV, v.Volume)
-		if err != nil {
+		if err := m.switchVolume(v.Volume, v.To, failover{From: name, Epoch: n.FenceEpoch, By: caller}, now); err != nil {
 			return p, err
-		}
-		if !moved {
-			from = volume.Ownership{Owner: name, Generation: max(copies[v.Volume].Copy.Generation, 1)}
-		}
-		to := volume.Ownership{Owner: v.To, Generation: from.Generation + 1}
-		// First, so that the node does not create the volume empty.
-		err = m.updateStandby(v.Volume, func(s *standby) bool {
-			s.Failover = &failover{From: name, Epoch: n.FenceEpoch, Generation: to.Generation, At: now.UTC(), By: caller, Promoting: true}
-			return true
-		})
-		if err != nil {
-			return p, err
-		}
-		if err := volume.EnsureOwnership(m.KV, v.Volume, from); err != nil {
-			return p, fmt.Errorf("volume %s: %w", v.Volume, err)
-		}
-		if err := volume.SwitchOwnership(m.KV, v.Volume, from, to); err != nil {
-			return p, fmt.Errorf("volume %s: %w", v.Volume, err)
-		}
-		if err := m.moveVolumeRequest(v.Volume, v.To); err != nil {
-			return p, fmt.Errorf("volume %s: %w", v.Volume, err)
 		}
 	}
 	m.notifyAll()
@@ -345,15 +322,16 @@ func (m *Master) convergeUsers(name, caller string) error {
 }
 
 // failedOver reports whether all volumes of an instance were given to another
-// node after it was placed, on the word of an operator that it runs no more.
+// node after it was placed: it runs no more, on the word of an operator, or
+// because its node must have stopped it (autofailover.go).
 func (m *Master) failedOver(a Assignment, recs map[string]standby) (bool, error) {
 	for _, v := range a.Volumes {
 		f := recs[v].Failover
-		if f == nil || f.From != a.Node || a.PlacedEpoch >= f.Epoch {
+		if f == nil || f.From != a.Node || a.PlacedEpoch >= f.Epoch && !slices.Contains(f.Instances, a.InstanceID) {
 			return false, nil
 		}
 		o, _, err := volume.LoadOwnership(m.KV, v)
-		if err != nil || o.Generation < f.Generation {
+		if err != nil || o.Generation < f.Generation || o.Owner == a.Node {
 			return false, err
 		}
 	}

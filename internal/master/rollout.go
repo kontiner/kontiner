@@ -406,6 +406,9 @@ func (m *Master) reconcileCluster(now time.Time) error {
 	if err := m.reconcileCronJobs(now); err != nil {
 		errs = append(errs, fmt.Errorf("cronjobs: %w", err))
 	}
+	if err := m.autoFailover(now); err != nil {
+		errs = append(errs, fmt.Errorf("automatic failover: %w", err))
+	}
 	if err := m.finishFailovers(now); err != nil {
 		errs = append(errs, fmt.Errorf("failover: %w", err))
 	}

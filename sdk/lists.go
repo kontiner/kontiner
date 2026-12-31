@@ -121,6 +121,10 @@ type VolumeStandby struct {
 	Late bool `json:"late,omitempty"`
 	// Reason says why the last attempt failed, or none is made.
 	Reason string `json:"reason,omitempty"`
+	// Failover is "automatic" for a volume that fails over by itself, or
+	// "blocked" for one that is to, but cannot now for FailoverReason.
+	Failover       string `json:"failover,omitempty"`
+	FailoverReason string `json:"failoverReason,omitempty"`
 }
 
 // VolumeUsage is what a volume uses and may use, by the quota of its

@@ -47,7 +47,8 @@ type StandbyTask struct {
 
 // standby is the node that a volume names, as the last apply said.
 type standby struct {
-	Node      string    `json:"node,omitempty"` // empty: none any more
+	Node      string    `json:"node,omitempty"`      // empty: none any more
+	Automatic bool      `json:"automatic,omitempty"` // failover: see autofailover.go
 	UpdatedBy string    `json:"updatedBy,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Failover  *failover `json:"failover,omitempty"`
@@ -128,10 +129,16 @@ func (m *Master) standbys() (map[string]standby, error) {
 	return listJSON[standby](m.KV, standbyPrefix)
 }
 
-// checkStandbys returns the standby nodes that recording b changes, "" for a
-// volume that has none any more. It refuses, as an invalid manifest, a node
+// standbyChoice is what a manifest says of a volume; without a node, that it
+// has no standby.
+type standbyChoice struct {
+	node      string
+	automatic bool
+}
+
+// checkStandbys returns what recording b changes, without a node for a volume that has none any more. It refuses, as an invalid manifest, a node
 // that cannot be one (strict).
-func (m *Master) checkStandbys(b *manifest.Bundle, strict bool) (map[string]string, error) {
+func (m *Master) checkStandbys(b *manifest.Bundle, strict bool) (map[string]standbyChoice, error) {
 	cur, err := m.standbys()
 	if err != nil {
 		return nil, err
@@ -140,14 +147,15 @@ func (m *Master) checkStandbys(b *manifest.Bundle, strict bool) (map[string]stri
 	if err != nil {
 		return nil, err
 	}
-	set := map[string]string{}
+	set := map[string]standbyChoice{}
 	var problems []string
 	for _, mb := range b.Members {
-		if mb.Kind != "Volume" || mb.Standby == cur[mb.Name].Node {
+		want, is := standbyChoice{mb.Standby, mb.Failover == manifest.FailoverAutomatic}, cur[mb.Name]
+		if mb.Kind != "Volume" || want == (standbyChoice{is.Node, is.Automatic}) {
 			continue
 		}
-		set[mb.Name] = mb.Standby
-		if mb.Standby == "" {
+		set[mb.Name] = want
+		if mb.Standby == "" || mb.Standby == is.Node {
 			continue
 		}
 		if n, ok := nodes[mb.Standby]; !ok {
@@ -164,11 +172,11 @@ func (m *Master) checkStandbys(b *manifest.Bundle, strict bool) (map[string]stri
 	return set, nil
 }
 
-func (m *Master) setStandbys(set map[string]string, caller string, now time.Time) error {
+func (m *Master) setStandbys(set map[string]standbyChoice, caller string, now time.Time) error {
 	for _, name := range slices.Sorted(maps.Keys(set)) {
 		// What a failover left stays: the old instance is let go by it.
 		if err := m.updateStandby(name, func(s *standby) bool {
-			s.Node, s.UpdatedBy, s.UpdatedAt = set[name], caller, now.UTC()
+			s.Node, s.Automatic, s.UpdatedBy, s.UpdatedAt = set[name].node, set[name].automatic, caller, now.UTC()
 			return true
 		}); err != nil {
 			return err
@@ -370,6 +378,10 @@ type StandbyStatus struct {
 	Late bool `json:"late,omitempty"`
 	// Reason says why the last attempt failed, or none is made.
 	Reason string `json:"reason,omitempty"`
+	// Failover is "automatic" for a volume that fails over by itself, or
+	// "blocked" for one that is to, but cannot now for FailoverReason.
+	Failover       string `json:"failover,omitempty"`
+	FailoverReason string `json:"failoverReason,omitempty"`
 }
 
 // standbyStatus is by volume, for those that name a standby node.
@@ -383,6 +395,7 @@ func (m *Master) standbyStatus(nodes map[string]cluster.Node, now time.Time) (ma
 		return nil, err
 	}
 	out := map[string]StandbyStatus{}
+	why := map[string]map[string]string{} // by active node
 	for v, rec := range recs {
 		active, err := m.activeNode(v, nodes)
 		if err != nil {
@@ -408,6 +421,18 @@ func (m *Master) standbyStatus(nodes map[string]cluster.Node, now time.Time) (ma
 			}
 		}
 		st.Late = st.CopiedAt.IsZero() || now.Sub(st.CopiedAt) > StandbyLate
+		if rec.Automatic {
+			if why[active] == nil && active != "" {
+				if _, why[active], err = m.guardable(active, recs, nodes, now); err != nil {
+					return nil, err
+				}
+			}
+			ready := false
+			st.Failover = "automatic"
+			if ready, st.FailoverReason = m.automaticText(v, active, nodes, why[active]); !ready {
+				st.Failover = "blocked"
+			}
+		}
 		out[v] = st
 	}
 	return out, nil
@@ -427,6 +452,9 @@ func (s StandbyStatus) Text(now time.Time) string {
 	}
 	if s.Late && s.Reason != "" {
 		t += ": " + s.Reason
+	}
+	if s.Failover == "automatic" {
+		t += ", automatic failover"
 	}
 	return t
 }
