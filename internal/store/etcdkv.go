@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.etcd.io/etcd/client/pkg/v3/transport"
@@ -33,6 +34,9 @@ import (
 type EtcdKV struct {
 	client   *clientv3.Client
 	kv       clientv3.KV // namespaced to the data prefix
+	prefix   string
+	shared   bool // other processes can write to it: see Lead
+	lead     atomic.Pointer[leadership]
 	metaKey  string
 	timeout  time.Duration
 	epoch    int64
@@ -133,7 +137,7 @@ func OpenEtcd(o EtcdOptions) (*EtcdKV, error) {
 	if o.Timeout <= 0 {
 		o.Timeout = 10 * time.Second
 	}
-	e := &EtcdKV{timeout: o.Timeout, metaKey: metaKey(o.Prefix)}
+	e := &EtcdKV{timeout: o.Timeout, prefix: o.Prefix, metaKey: metaKey(o.Prefix), shared: len(o.Endpoints) > 0 || o.Peers != nil}
 	if len(o.Endpoints) == 0 {
 		if o.Dir == "" {
 			return nil, errors.New("store: embedded etcd needs a data directory")
@@ -177,7 +181,7 @@ func DialEmbedded(dir string, prefix string) (*EtcdKV, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrEtcdUnavailable, err)
 	}
-	e := &EtcdKV{client: c, kv: namespace.NewKV(c.KV, prefix), metaKey: metaKey(prefix), timeout: 10 * time.Second}
+	e := &EtcdKV{client: c, prefix: prefix, kv: namespace.NewKV(c.KV, prefix), metaKey: metaKey(prefix), timeout: 10 * time.Second}
 	if err := e.loadEpoch(); err != nil {
 		e.Close()
 		return nil, err
@@ -271,6 +275,7 @@ func startEmbedded(dir string, peers *PeerOptions) (*embed.Etcd, error) {
 // Close disconnects, and stops the embedded etcd.
 func (e *EtcdKV) Close() error {
 	e.once.Do(func() {
+		e.resign()
 		_ = e.client.Close()
 		if e.embedded != nil {
 			e.embedded.Close()
@@ -332,22 +337,18 @@ func (e *EtcdKV) Get(key string) (Item, error) {
 func (e *EtcdKV) Put(key string, value []byte, expectedRev int64) (int64, error) {
 	ctx, cancel := e.ctx()
 	defer cancel()
-	if expectedRev < 0 {
-		r, err := e.kv.Put(ctx, key, string(value))
-		if err != nil {
-			return 0, wrap(err)
-		}
-		return r.Header.Revision, nil
-	}
-	cmp := clientv3.Compare(clientv3.ModRevision(key), "=", expectedRev)
+	key = e.prefix + key
+	var cmps []clientv3.Cmp
 	if expectedRev == 0 {
-		cmp = clientv3.Compare(clientv3.CreateRevision(key), "=", 0)
+		cmps = append(cmps, clientv3.Compare(clientv3.CreateRevision(key), "=", 0))
+	} else if expectedRev > 0 {
+		cmps = append(cmps, clientv3.Compare(clientv3.ModRevision(key), "=", expectedRev))
 	}
-	r, err := e.kv.Txn(ctx).If(cmp).Then(clientv3.OpPut(key, string(value))).Commit()
+	r, ok, err := e.commit(ctx, clientv3.OpPut(key, string(value)), cmps...)
 	if err != nil {
-		return 0, wrap(err)
+		return 0, err
 	}
-	if !r.Succeeded {
+	if !ok {
 		return 0, ErrConflict
 	}
 	return r.Header.Revision, nil
@@ -358,23 +359,20 @@ func (e *EtcdKV) Put(key string, value []byte, expectedRev int64) (int64, error)
 func (e *EtcdKV) Delete(key string, expectedRev int64) error {
 	ctx, cancel := e.ctx()
 	defer cancel()
-	if expectedRev <= 0 {
-		r, err := e.kv.Delete(ctx, key)
-		if err != nil {
-			return wrap(err)
-		}
-		if r.Deleted == 0 {
-			return ErrNotFound
-		}
-		return nil
+	key = e.prefix + key
+	var cmps []clientv3.Cmp
+	if expectedRev > 0 {
+		cmps = append(cmps, clientv3.Compare(clientv3.ModRevision(key), "=", expectedRev))
 	}
-	r, err := e.kv.Txn(ctx).If(clientv3.Compare(clientv3.ModRevision(key), "=", expectedRev)).
-		Then(clientv3.OpDelete(key)).Commit()
+	r, ok, err := e.commit(ctx, clientv3.OpDelete(key), cmps...)
 	if err != nil {
-		return wrap(err)
+		return err
 	}
-	if !r.Succeeded {
+	if !ok {
 		return ErrConflict
+	}
+	if r.Responses[0].GetResponseDeleteRange().Deleted == 0 {
+		return ErrNotFound
 	}
 	return nil
 }
