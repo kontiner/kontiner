@@ -152,6 +152,50 @@ s.close()
 	return nil
 }
 
+func startUDPServer(t *testing.T, pid, port int, reply string) {
+	t.Helper()
+	cmd := exec.Command("nsenter", "--net=/proc/"+strconv.Itoa(pid)+"/ns/net", "--", "python3", "-u", "-c", fmt.Sprintf(`
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("0.0.0.0", %d))
+print("READY", flush=True)
+while True:
+    data, addr = s.recvfrom(64)
+    s.sendto(%q.encode(), addr)
+`, port, reply))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	if _, err := io.ReadAtLeast(stdout, make([]byte, 16), 5); err != nil {
+		t.Fatalf("UDP server on port %d: %v", port, err)
+	}
+}
+
+// askUDP returns the answer to a packet, "" if none comes.
+func askUDP(pid int, dstIP string, dstPort, srcPort int) string {
+	out, err := runTCP(pid, 3*time.Second, fmt.Sprintf(`
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(0.7)
+s.bind(("0.0.0.0", %d))
+s.connect((%q, %d))
+s.send(b"hi")
+print(s.recv(64).decode(), end="")
+`, srcPort, dstIP, dstPort))
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 // liveNamespace reports whether t runs inside the user namespace that live
 // tests need. Outside it, it runs t again in one, or skips it.
 func liveNamespace(t *testing.T) bool {
@@ -289,8 +333,13 @@ func TestLiveTwoWorkerIsolation(t *testing.T) {
 		Sources:  []string{portal1.IP.Addr().String()},
 		Backends: []string{ingressBackend.IP.Addr().String() + ":8080"},
 	}
-	planA.Boxes, planA.Shared, planA.Ingress = boxes, shared, ingress
-	planB.Boxes, planB.Shared, planB.Ingress = boxes, shared, ingress
+	sharedUDP := []SharedService{
+		{Box: "monitoring", Service: "statsd", Port: 9125, Clients: []string{"portal"},
+			Addresses: []string{promLocal.IP.Addr().String(), promRemote.IP.Addr().String()}},
+		{Box: "shared", Service: "dns", Port: 5353, Clients: []string{AllBoxes}, Addresses: []string{openRemote.IP.Addr().String()}},
+	}
+	planA.Boxes, planA.Shared, planA.SharedUDP, planA.Ingress = boxes, shared, sharedUDP, ingress
+	planB.Boxes, planB.Shared, planB.SharedUDP, planB.Ingress = boxes, shared, sharedUDP, ingress
 	if err := netA.Apply(ctx, planA); err != nil {
 		t.Fatal(err)
 	}
@@ -325,6 +374,40 @@ func TestLiveTwoWorkerIsolation(t *testing.T) {
 	}
 	if err := tryConnect(portal1PID, ingressBackend.IP.Addr().String(), 8080, 0, "ing-backend"); err != nil {
 		t.Fatalf("ingress src -> backend:8080 failed: %v", err)
+	}
+
+	// The same over UDP, on this worker's bridge and across workers.
+	for _, s := range []struct {
+		pid, port int
+		name      string
+	}{{promLocalPID, 9125, "stats-local"}, {promRemotePID, 9125, "stats-remote"}, {promRemotePID, 9090, "udp-9090"},
+		{openRemotePID, 5353, "dns"}, {portalRemotePID, 8080, "udp-portal"}, {portal1PID, 8080, "udp-portal-1"}} {
+		startUDPServer(t, s.pid, s.port, s.name)
+	}
+	startServer(t, promRemotePID, 9125, "tcp-9125")
+	for _, c := range []struct {
+		what      string
+		pid       int
+		to        Attachment
+		port, src int
+		want      string
+	}{
+		{"portal -> shared, same worker", portal1PID, promLocal, 9125, 0, "stats-local"},
+		{"portal -> shared, other worker", portal1PID, promRemote, 9125, 0, "stats-remote"},
+		{"portal -> its own Box", portal1PID, portalRemote, 8080, 0, "udp-portal"},
+		{"every Box", ingressBackendPID, openRemote, 5353, 0, "dns"},
+		{"a port shared over TCP only", portal1PID, promRemote, 9090, 0, ""},
+		{"a Box it is not shared with, same worker", ingressBackendPID, promRemote, 9125, 0, ""},
+		{"a Box it is not shared with, other worker", ingressBackendPID, promLocal, 9125, 0, ""},
+		{"back from the service's port, other worker", openRemotePID, portal1, 8080, 5353, ""},
+		{"back from the service's port, same worker", promLocalPID, portal1, 8080, 9126, ""},
+	} {
+		if got := askUDP(c.pid, c.to.IP.Addr().String(), c.port, c.src); got != c.want {
+			t.Fatalf("UDP, %s: %q, want %q", c.what, got, c.want)
+		}
+	}
+	if err := tryConnect(portal1PID, promRemote.IP.Addr().String(), 9125, 0, ""); err == nil {
+		t.Fatal("a port shared over UDP is open over TCP")
 	}
 
 	// 2. Finding 3: reverse-direction NEW connections using service source port MUST fail!

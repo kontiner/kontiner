@@ -129,14 +129,14 @@ func TestNodePortReservation(t *testing.T) {
 	if op := l.until(l.applyDoc(web("two", "")).ID, nil); op.Phase != operation.Succeeded {
 		t.Fatalf("apply two: %s %s", op.Phase, op.Reason)
 	}
-	ports, _ := l.m.nodePorts()
+	ports, _, _ := l.m.nodePorts()
 	if !reflect.DeepEqual(ports, map[string]int{"one/web": 30080, "two/web": 30000}) {
 		t.Fatalf("ports %v", ports)
 	}
 	// The port stays across updates; changing it frees the old one.
 	l.until(l.applyDoc(web("two", "")).ID, nil)
 	l.until(l.applyDoc(web("one", ", nodePort: 30090")).ID, nil)
-	if ports, _ = l.m.nodePorts(); !reflect.DeepEqual(ports, map[string]int{"one/web": 30090, "two/web": 30000}) {
+	if ports, _, _ = l.m.nodePorts(); !reflect.DeepEqual(ports, map[string]int{"one/web": 30090, "two/web": 30000}) {
 		t.Fatalf("after change %v", ports)
 	}
 	// No longer NodePort: freed. Box deleted: freed.
@@ -146,7 +146,7 @@ func TestNodePortReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.until(del.ID, nil)
-	if ports, _ = l.m.nodePorts(); len(ports) != 0 {
+	if ports, _, _ = l.m.nodePorts(); len(ports) != 0 {
 		t.Errorf("ports left %v", ports)
 	}
 }
@@ -411,5 +411,53 @@ func TestNodePortServesThroughUpdate(t *testing.T) {
 	}
 	if got := endpoints(); len(got) != 2 || !strings.HasSuffix(got[0], ":9090") || !strings.HasSuffix(got[1], ":9090") {
 		t.Errorf("endpoints after the update %v", got)
+	}
+}
+
+func TestUDPService(t *testing.T) {
+	a, b := node("a", 4000), node("b", 4000)
+	a.Address, b.Address = "192.168.1.20", "192.168.1.21"
+	l := newLab(t, a, b)
+	udp := func(doc string) string { return strings.Replace(doc, "protocol: tcp", "protocol: udp", 1) }
+	l.succeed(web("web", ", nodePort: 30053, shareWith: [shop]"))
+	l.succeed(udp(web("dns", ", nodePort: 30053, shareWith: [shop]"))) // the same number, over UDP
+	l.refusedPort(udp(web("dns2", ", nodePort: 30053")), "nodePort 30053 is used by Service dns/web")
+	l.succeed(udp(web("auto", "")))
+	p, err := l.m.NetworkPlan("a")
+	if err != nil || p.Validate() != nil {
+		t.Fatal(err, p.Validate())
+	}
+	if len(p.NodePorts) != 1 || p.NodePorts[0].Box != "web" || len(p.Shared) != 1 || p.Shared[0].Box != "web" {
+		t.Errorf("TCP: %+v %+v", p.NodePorts, p.Shared)
+	}
+	if len(p.UDPNodePorts) != 2 || p.UDPNodePorts[0].Port != podnet.NodePortMin || p.UDPNodePorts[1].Box != "dns" || len(p.UDPNodePorts[1].Endpoints) != 2 ||
+		len(p.SharedUDP) != 1 || p.SharedUDP[0].Box != "dns" {
+		t.Errorf("UDP: %+v %+v", p.UDPNodePorts, p.SharedUDP)
+	}
+	svcs, err := l.m.ListServices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range svcs {
+		if want := map[string]int{"web": 30053, "dns": 30053, "auto": 30000}[s.Box]; s.NodePort != want {
+			t.Errorf("%s: nodePort %d, want %d", s.Box, s.NodePort, want)
+		}
+	}
+	if _, err := l.m.ForwardTargets("service", "web", "dns", 80); err == nil || !strings.Contains(err.Error(), "udp") {
+		t.Errorf("port-forward: %v", err)
+	}
+	// A change of the protocol frees the port of the other one.
+	l.succeed(udp(web("web", ", nodePort: 30054")))
+	l.succeed(web("dns", ""))
+	tcp, over, err := l.m.nodePorts()
+	if err != nil || !reflect.DeepEqual(tcp, map[string]int{"dns/web": 30000}) || !reflect.DeepEqual(over, map[string]int{"auto/web": 30000, "web/web": 30054}) {
+		t.Errorf("tcp %v, udp %v, %v", tcp, over, err)
+	}
+}
+
+func (l *lab) refusedPort(doc, want string) {
+	l.t.Helper()
+	if op := l.until(l.applyDoc(doc).ID, nil); op.Phase != operation.Failed || !strings.Contains(op.Reason, want) {
+		l.t.Errorf("%s %s", op.Phase, op.Reason)
 	}
 }

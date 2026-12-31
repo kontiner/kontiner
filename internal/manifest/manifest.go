@@ -430,7 +430,7 @@ func (s WorkloadSpec) ReplaceLost() bool {
 // ServiceSpec is a private Service.
 type ServiceSpec struct {
 	Workload   string `yaml:"workload" json:"workload"`
-	Protocol   string `yaml:"protocol" json:"protocol"`
+	Protocol   string `yaml:"protocol" json:"protocol"` // http, tcp, or udp
 	Port       int    `yaml:"port" json:"port"`
 	TargetPort int    `yaml:"targetPort" json:"targetPort"`
 	// Type NodePort also opens the Service on every worker's address, at
@@ -447,6 +447,9 @@ type ServiceSpec struct {
 	// every Box. Empty keeps the Service inside its own Box.
 	ShareWith []string `yaml:"shareWith,omitempty" json:"shareWith,omitempty"`
 }
+
+// ProtocolUDP is the ServiceSpec.Protocol of a Service over UDP.
+const ProtocolUDP = "udp"
 
 // ServiceTypeNodePort opens a Service on every worker.
 const ServiceTypeNodePort = "NodePort"
@@ -968,15 +971,21 @@ func validate(b *Bundle, p *problems) {
 			workloadPorts[w.Name] = map[int]bool{w.Spec.Readiness.Port: true}
 		}
 	}
-	nodePorts := map[int]string{}
+	nodePorts := map[string]string{} // by port and, as TCP and UDP can share a number, protocol
 	hostPorts := map[int]string{}
 	for _, s := range b.Services {
 		at := fmt.Sprintf("Service %q", s.Name)
 		if !docs["Workload/"+s.Spec.Workload] {
 			p.add(at, "workload %q is not in this Box", s.Spec.Workload)
 		}
-		if s.Spec.Protocol != "http" && s.Spec.Protocol != "tcp" {
-			p.add(at, "protocol must be http or tcp")
+		switch s.Spec.Protocol {
+		case "http", "tcp":
+		case ProtocolUDP:
+			if s.Spec.Type == ServiceTypeHostPort {
+				p.add(at, "protocol udp does not work with type: HostPort")
+			}
+		default:
+			p.add(at, "protocol must be http, tcp, or udp")
 		}
 		if !port(s.Spec.Port) || !port(s.Spec.TargetPort) {
 			p.add(at, "port and targetPort must be 1-65535")
@@ -1017,11 +1026,13 @@ func validate(b *Bundle, p *problems) {
 		case ServiceTypeNodePort:
 			if np := s.Spec.NodePort; np != 0 && (np < podnet.NodePortMin || np > podnet.NodePortMax) {
 				p.add(at, "nodePort %d must be %d-%d (or left out to have one chosen)", np, podnet.NodePortMin, podnet.NodePortMax)
-			} else if np != 0 && nodePorts[np] != "" {
-				p.add(at, "nodePort %d is also used by Service %q", np, nodePorts[np])
-			}
-			if s.Spec.NodePort != 0 && nodePorts[s.Spec.NodePort] == "" {
-				nodePorts[s.Spec.NodePort] = s.Name
+			} else if np != 0 {
+				key := fmt.Sprint(np, s.Spec.Protocol == ProtocolUDP)
+				if nodePorts[key] != "" {
+					p.add(at, "nodePort %d is also used by Service %q", np, nodePorts[key])
+				} else {
+					nodePorts[key] = s.Name
+				}
 			}
 		default:
 			p.add(at, "type must be NodePort or left out")
@@ -1032,6 +1043,9 @@ func validate(b *Bundle, p *problems) {
 		at := fmt.Sprintf("Ingress %q", in.Name)
 		if !docs["Service/"+in.Spec.Service] {
 			p.add(at, "service %q is not in this Box", in.Spec.Service)
+		}
+		if slices.ContainsFunc(b.Services, func(s Named[ServiceSpec]) bool { return s.Name == in.Spec.Service && s.Spec.Protocol == ProtocolUDP }) {
+			p.add(at, "service %q has protocol udp, which an Ingress cannot route: use type: NodePort", in.Spec.Service)
 		}
 		rules = append(rules, ingress.Rule{Host: in.Spec.Host, Path: in.Spec.Path, Service: in.Spec.Service, TLSRef: in.Spec.TLSRef})
 	}

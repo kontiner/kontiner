@@ -241,7 +241,7 @@ func (m *Master) ListServices() ([]ServiceSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	ports, err := m.nodePorts()
+	ports, udpPorts, err := m.nodePorts()
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +254,9 @@ func (m *Master) ListServices() ([]ServiceSummary, error) {
 				Type: "ClusterIP", ShareWith: sv.Spec.ShareWith}
 			if sv.Spec.Type == manifest.ServiceTypeNodePort {
 				ss.Type, ss.NodePort = manifest.ServiceTypeNodePort, ports[rec.Name+"/"+sv.Name]
+				if sv.Spec.Protocol == manifest.ProtocolUDP {
+					ss.NodePort = udpPorts[rec.Name+"/"+sv.Name]
+				}
 			}
 			out = append(out, ss)
 		}

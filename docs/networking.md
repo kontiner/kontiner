@@ -75,7 +75,7 @@ ufw route allow out on kontiner0 comment 'Kontiner instance traffic'
 -A ufw-before-input -p 4 -j ACCEPT
 ```
 
-IP-in-IP is accepted from any source because the `inet kontiner` table already limits it to known workers. Add `--open-nodeports` to open `30000-32767/tcp`, or `--no-firewall` if you manage the firewall yourself. `kt worker preflight` warns when ufw is active without these rules. For firewalld, the installer only prints a warning; open the same things by hand.
+IP-in-IP is accepted from any source because the `inet kontiner` table already limits it to known workers. Add `--open-nodeports` to open `30000-32767` for TCP and UDP, or `--no-firewall` if you manage the firewall yourself. `kt worker preflight` warns when ufw is active without these rules. For firewalld, the installer only prints a warning; open the same things by hand.
 
 ## Service (private)
 
@@ -116,7 +116,7 @@ spec:
 
 Instances of `shop` and `blog`, on any worker, can now connect to `postgres.data:5432` (or `postgres.data.kontiner.internal`). Nothing else opens up:
 
-- **Only the shared Service.** Clients reach the instances of the Service's workload on its `targetPort`, over TCP. Other workloads of the `data` Box, such as a backup job, and other ports stay blocked.
+- **Only the shared Service.** Clients reach the instances of the Service's workload on its `targetPort`, over TCP, or over UDP with `protocol: udp`. Other workloads of the `data` Box, such as a backup job, and other ports stay blocked.
 - **Only the named Boxes.** For any other Box the name does not exist (NXDOMAIN) and the firewall drops its connections. `shareWith: ["*"]` shares with every Box, including ones created later.
 - **Name and port.** The name is `SERVICE.BOX`, resolving to the ready instances of the workload, like workload names do inside a Box. Clients connect straight to the instances, so they use the **`targetPort`**. Keep `port` and `targetPort` the same for shared Services to avoid confusion.
 - **Changes apply without restarts.** A new client instance is let through as soon as it starts on its worker. Other workers let it through once they get the next network plan, within a few seconds. Removing a Box from `shareWith`, or deleting the Service, closes access the same way for new connections. A connection that is already open between two workers can stay open until it ends (the firewall lets established connections finish), so restart the client workload if it must be cut at once.
@@ -240,6 +240,37 @@ Loopback (`127.0.0.1`), IPv6, and the ingress controller's host ports always use
 A NodePort is the only path from the host, or from another Box, to an internal IP: its connections carry a mark the firewall allows. Instances of other Boxes can also reach a NodePort through the worker's address, because that is the same as access from outside.
 
 If the host runs ufw, the NodePort must be allowed too, for example `ufw allow 30080/tcp`, or install the worker with `--open-nodeports`.
+
+## UDP
+
+For DNS, syslog, statsd, VPNs, or game servers, set `protocol: udp`:
+
+```yaml
+apiVersion: kontiner.io/v1alpha1
+kind: Service
+metadata:
+  name: dns
+spec:
+  workload: dns
+  protocol: udp
+  port: 5353
+  targetPort: 5353
+  shareWith: [shop]    # optional: these Boxes reach dns.BOX:5353 over UDP
+  type: NodePort       # optional: every worker opens the port
+  nodePort: 30053
+```
+
+- **Inside a Box** UDP needs no Service: instances reach each other at `WORKLOAD.BOX` on any port.
+- **For TCP and UDP** on the same port, as DNS needs, add two Services of the workload. They can have the same `nodePort`.
+- **A NodePort keeps a client with one instance.** All packets from one client address and port go to the same instance, until none passed for 2 minutes, or for 30 seconds if the instance never answered. When the instance goes, as in an update, the client's next packet goes to another one. Clients are spread over the instances in turn.
+- **UDP NodePorts always use the worker's proxy**, also in the `kernel` mode. The kernel would keep sending the packets of a busy client to an instance that is gone.
+- **At most 4096 clients at once** for each port of a worker. The worker logs when it refuses more.
+- **Instances see the worker as the client**, as over TCP.
+- **Readiness** is an HTTP check, also for a workload that serves only UDP. Without one, an instance gets packets as soon as it runs.
+- **Not over UDP:** an Ingress, because a packet carries no hostname, and `kt port-forward`.
+- **ufw** needs its own rule: `ufw allow 30053/udp`. `--open-nodeports` opens the range for both when a worker is installed; on one that is installed already, add `ufw allow 30000:32767/udp`.
+
+Update the workers before you use it. A worker of an older version ignores UDP Services.
 
 ## Ingress (public) and TLS
 

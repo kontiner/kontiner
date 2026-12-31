@@ -2,6 +2,7 @@ package podnet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -111,15 +112,18 @@ func (n *Network) syncForwardLocked(ctx context.Context) error {
 // dropEndpointLocked stops sending NodePort connections to a local
 // instance that is gone, before the master's next plan says so.
 func (n *Network) dropEndpointLocked(ctx context.Context, ip netip.Addr) error {
-	ports := slices.Clone(n.plan.NodePorts)
-	for i := range ports {
-		ports[i].Endpoints = slices.DeleteFunc(slices.Clone(ports[i].Endpoints), func(ep string) bool {
-			ap, err := netip.ParseAddrPort(ep)
-			return err == nil && ap.Addr() == ip
-		})
+	without := func(ports []NodePort) []NodePort {
+		ports = slices.Clone(ports)
+		for i := range ports {
+			ports[i].Endpoints = slices.DeleteFunc(slices.Clone(ports[i].Endpoints), func(ep string) bool {
+				ap, err := netip.ParseAddrPort(ep)
+				return err == nil && ap.Addr() == ip
+			})
+		}
+		return ports
 	}
-	n.plan.NodePorts = ports
-	return n.syncForwardLocked(ctx)
+	n.plan.NodePorts, n.plan.UDPNodePorts = without(n.plan.NodePorts), without(n.plan.UDPNodePorts)
+	return errors.Join(n.udp.Sync(n.plan.UDPNodePorts), n.syncForwardLocked(ctx))
 }
 
 // ipForward reports whether the host routes packets between interfaces.

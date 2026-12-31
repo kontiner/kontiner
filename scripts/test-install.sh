@@ -540,6 +540,7 @@ ufw_before_rules
 out=$(FAKE_UFW=1 KONTINER_JOIN_TOKEN=t setup_host worker --server https://10.0.0.5:9433 --ca-sha256 sha256:x \
 	--worker-data-dir "$host_dir/data" --open-nodeports 2>&1) || fail "ufw worker: $out"
 grep -qxF 'ufw allow 30000:32767/tcp comment Kontiner NodePorts' "$host_dir/calls" &&
+	grep -qxF 'ufw allow 30000:32767/udp comment Kontiner NodePorts' "$host_dir/calls" &&
 	grep -qxF 'ufw allow in on kontiner0 to any port 53 comment Kontiner instance DNS' "$host_dir/calls" || fail "ufw worker: $(grep '^ufw' "$host_dir/calls")"
 ! grep -q '9433/tcp' "$host_dir/calls" || fail 'worker opened the API port'
 grep -q '^-A ufw-before-input -p 4 -j ACCEPT$' "$host_dir/before.rules" || fail 'worker: no IP-in-IP rule'
