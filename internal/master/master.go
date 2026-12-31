@@ -158,6 +158,29 @@ func (m *Master) Close() error {
 	return nil
 }
 
+// Lead waits until this master leads, which it must before it answers the API
+// or runs a controller. waiting is called with the name of another master that
+// leads. Lost says when it leads no more: it has to end then.
+func (m *Master) Lead(ctx context.Context, name string, waiting func(leader string)) error {
+	kv, ok := m.KV.(*store.EtcdKV)
+	if !ok {
+		return nil
+	}
+	if err := kv.Lead(ctx, name, waiting); err != nil {
+		return err
+	}
+	m.started = time.Now() // workers reported to another master so far
+	return nil
+}
+
+// Lost is closed when this master leads no more.
+func (m *Master) Lost() <-chan struct{} {
+	if kv, ok := m.KV.(*store.EtcdKV); ok {
+		return kv.Lost()
+	}
+	return nil
+}
+
 // etcdDir is the embedded etcd's data directory.
 func etcdDir(dataDir string) string { return filepath.Join(dataDir, "master", "etcd") }
 
@@ -217,7 +240,7 @@ func Restore(dataDir string, r io.Reader) (int64, error) {
 }
 
 // RestoreWith is Restore for the store o selects. With an external etcd
-// cluster, every master must be stopped first: that cannot be checked here.
+// cluster, every master must be stopped first.
 func RestoreWith(dataDir string, o StoreOptions, r io.Reader) (int64, error) {
 	res, err := RestoreChecked(dataDir, o, r, RestoreOptions{})
 	return res.Epoch, err
@@ -232,6 +255,9 @@ type RestoreOptions struct {
 	// worker: the one on this host may take its place.
 	NewHost bool
 }
+
+// restoreLeadWait is how long a restore waits for a master that is stopping.
+const restoreLeadWait = 3 * time.Second
 
 // RestoreResult is what a restore did.
 type RestoreResult struct {
@@ -259,6 +285,15 @@ func RestoreChecked(dataDir string, o StoreOptions, r io.Reader, ro RestoreOptio
 		return res, err
 	}
 	defer kv.Close()
+	// Leading keeps masters out that share this etcd, until Close.
+	ctx, cancel := context.WithTimeout(context.Background(), restoreLeadWait)
+	defer cancel()
+	leader := ""
+	if err := kv.Lead(ctx, "kt master restore", func(l string) { leader = l }); errors.Is(err, context.DeadlineExceeded) {
+		return res, fmt.Errorf("master %q runs on this etcd: stop every master first (after a crash, wait %s)", leader, store.LeaderTTL)
+	} else if err != nil {
+		return res, err
+	}
 	res.Epoch, err = kv.Import(bytes.NewReader(raw), false)
 	if err != nil {
 		return res, err
