@@ -8,6 +8,7 @@ require (
 	github.com/google/go-containerregistry v0.22.1
 	github.com/klauspost/compress v1.21.0
 	github.com/minio/minio-go/v7 v7.4.1
+	go.etcd.io/etcd/client/pkg/v3 v3.7.5
 	go.etcd.io/etcd/client/v3 v3.7.5
 	go.etcd.io/etcd/server/v3 v3.7.5
 	go.yaml.in/yaml/v3 v3.0.6
@@ -56,7 +57,6 @@ require (
 	github.com/zeebo/xxh3 v1.1.0 // indirect
 	go.etcd.io/bbolt v1.5.1 // indirect
 	go.etcd.io/etcd/api/v3 v3.7.5 // indirect
-	go.etcd.io/etcd/client/pkg/v3 v3.7.5 // indirect
 	go.etcd.io/etcd/pkg/v3 v3.7.5 // indirect
 	go.etcd.io/raft/v3 v3.7.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
