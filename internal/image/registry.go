@@ -28,6 +28,9 @@ type Registry struct {
 	// Transport is the base HTTP transport (nil = http.DefaultTransport).
 	// Every request through it is forced to HTTPS.
 	Transport http.RoundTripper
+	// TenantTransport is used instead for the Boxes of tenants, see
+	// TenantRules. Nil refuses their pulls.
+	TenantTransport http.RoundTripper
 	// MaxBytes caps an image's unpacked regular files (0 = default).
 	MaxBytes int64
 	// Shift owns unpacked files by the worker's user namespace range. A
@@ -58,6 +61,11 @@ func (r Registry) options(ctx context.Context) []remote.Option {
 	base := r.Transport
 	if base == nil {
 		base = http.DefaultTransport
+	}
+	if tenantBox(ctx) != "" {
+		if base = r.TenantTransport; base == nil {
+			base = noTransport{}
+		}
 	}
 	var chain []authn.Keychain // the first with credentials for the host wins
 	if c := CredentialsFrom(ctx); c != nil {

@@ -53,7 +53,7 @@ func newTestRegistry(t *testing.T, wrap func(http.Handler) http.Handler) *testRe
 }
 
 func (r *testRegistry) client() Registry {
-	return Registry{Transport: r.srv.Client().Transport}
+	return Registry{Transport: r.srv.Client().Transport, TenantTransport: r.srv.Client().Transport}
 }
 
 func (r *testRegistry) image(os_, arch string, layers ...[]byte) v1.Image {
@@ -328,6 +328,7 @@ func TestCachedImageWhileRegistryIsDown(t *testing.T) {
 	down.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	}}
+	down.TenantTransport = down.Transport
 	p := Puller{Resolver: up, Fetcher: up, Cache: NewCache(t.TempDir())}
 	red, blue := ForTenantBox(t.Context(), "ktn-red--web"), ForTenantBox(t.Context(), "ktn-blue--web")
 	check := func(what string, ctx context.Context, ref Reference, ok bool) {
