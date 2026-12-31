@@ -10,7 +10,7 @@
 - **Apps keep running.** A volume is copied from a Btrfs snapshot. It holds what a power cut at that moment would leave: databases such as PostgreSQL recover from that by themselves. An app that cannot needs its own dump.
 - **Encrypted on the host** with [age](https://age-encryption.org). Hosts hold only the public key, so neither the bucket's provider nor someone on a host can read old backups.
 - **Kept:** every copy of the last two days, then the newest of each of 7 days and 4 weeks. Old copies of an item are deleted only after a new one of it was stored. Backups of a deleted volume stay until you delete them from the bucket.
-- **Not covered:** images, stateless containers, and the state in an [external etcd](setup-master.md#ha-optional), which needs etcd's own backup.
+- **Not covered:** images, stateless containers, and the state in an [external etcd](setup-master.md#one-master-per-cluster), which needs etcd's own backup.
 
 ## Set up
 
@@ -73,22 +73,46 @@ Then use the new volume in the manifest (the Volume member and the Workload's `v
 
 ## Rebuild the master
 
-On a new host with the same address, install the master with the same version, set up `/etc/kontiner/backup.env`, then:
+When the master host is lost, a new one takes its place. Applications on the workers keep running in the meantime. **The old host must stay off for good:** two masters with the same identity give the workers different orders.
 
-```sh
-sudo kt backup restore --master --node master-worker-node --out /root/restore --identity kontiner-backup.key
-sudo systemctl stop kontiner-control-plane.target kontiner-master kontiner-master-worker
-cd /var/lib/kontiner-master && sudo mv master master.new
-sudo install -d -m 0700 -o kontiner-master -g kontiner-master master
-sudo sh -c 'cd /root/restore && cp -a pki tokens.json /var/lib/kontiner-master/master/ && { [ ! -e secrets.key ] || cp -a secrets.key /var/lib/kontiner-master/master/; }'
-sudo chown -R kontiner-master: master
-sudo install -m 0600 -o kontiner-master -g kontiner-master /root/restore/state.json state.json
-sudo -u kontiner-master kt master restore --data-dir /var/lib/kontiner-master --from /var/lib/kontiner-master/state.json
-sudo systemctl start kontiner-control-plane.target
-kt restore status
-```
+1. On a new host with the same address, install the master with the same version, and set up `/etc/kontiner/backup.env`.
 
-Afterwards delete `/root/restore`, `state.json`, and `master.new`: they hold private keys. See [Backup and recovery](setup-master.md#backup-and-recovery) for the hold after a restore.
+2. Stop it and put the backup in place:
+
+   ```sh
+   sudo kt backup restore --master --node master-worker-node --out /root/restore --identity kontiner-backup.key
+   sudo systemctl stop kontiner-control-plane.target kontiner-master kontiner-master-worker
+   cd /var/lib/kontiner-master && sudo mv master master.new
+   sudo install -d -m 0700 -o kontiner-master -g kontiner-master master
+   sudo sh -c 'cd /root/restore && cp -a pki tokens.json /var/lib/kontiner-master/master/ && { [ ! -e secrets.key ] || cp -a secrets.key /var/lib/kontiner-master/master/; }'
+   sudo chown -R kontiner-master: master
+   sudo install -m 0600 -o kontiner-master -g kontiner-master /root/restore/state.json state.json
+   sudo -u kontiner-master kt master restore --new-host --data-dir /var/lib/kontiner-master --from /var/lib/kontiner-master/state.json
+   ```
+
+   These are the paths of `install.sh`, and `sudo` needs a shell where `cd` into a private directory works, such as `sudo -i`.
+
+3. The last command lists the volumes that the system worker held, such as those of the monitoring. Restore each **before you start the master**. Otherwise the worker makes empty ones with the same names:
+
+   ```sh
+   sudo kt backup restore grafana-data --as grafana-data --node master-worker-node --identity kontiner-backup.key
+   ```
+
+4. The new installation made identities of its own, which the old CA does not know. Remove them, start, and make new credentials for this host:
+
+   ```sh
+   sudo rm -r /var/lib/kontiner-system-worker/cluster.json /var/lib/kontiner-system-worker/pki /etc/kontiner/admin
+   sudo systemctl start kontiner-control-plane.target
+   sudo kt master user create admin --role operator --data-dir /var/lib/kontiner-master --out /etc/kontiner/admin
+   sudo env KONTINER_CONFIG=/etc/kontiner/admin-context.json kt restore status
+   ```
+
+   `kt` on other computers works again with the credentials that it has.
+
+- **Workloads with volumes that run in the backup keep running.** New ones start only once every worker has reported, usually within seconds ([the hold](setup-master.md#backup-and-recovery)).
+- **What changed after the backup is undone.** A Box that was applied later is stopped: apply it again. Its volumes stay. An instance that was replaced after the backup is replaced once more.
+
+Afterwards delete `/root/restore`, `kontiner-backup.key`, `state.json`, and `master.new`: they hold private keys.
 
 ## Without Kontiner
 

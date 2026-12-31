@@ -65,10 +65,16 @@ func (m *Master) CordonNode(name string) (cluster.Node, error) {
 
 // UncordonNode ends a cordon and a drain.
 func (m *Master) UncordonNode(name string) (cluster.Node, error) {
-	return m.changeNode(func() (cluster.Node, error) { return m.Nodes.Uncordon(name) })
+	n, err := m.changeNode(func() (cluster.Node, error) { return m.Nodes.Uncordon(name) })
+	if err != nil {
+		return n, err
+	}
+	m.tryScaleIngress()
+	return n, nil
 }
 
 func (m *Master) startDrain(name, caller string) (DrainStatus, error) {
+	m.tryScaleIngress()
 	ops, err := m.reconvergeNode(name, caller)
 	if err != nil {
 		return DrainStatus{}, err
@@ -135,6 +141,7 @@ func (m *Master) FenceNode(name string, now time.Time, caller string) (cluster.N
 	if err != nil {
 		return n, err
 	}
+	m.tryScaleIngress()
 	if _, err := m.reconvergeNode(name, caller); err != nil {
 		return n, err
 	}

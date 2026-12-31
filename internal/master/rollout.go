@@ -152,6 +152,15 @@ func trusted(a Assignment, nodes map[string]cluster.Node) *InstanceStatus {
 	return s
 }
 
+// halted reports whether a stopped although it should run: its worker stopped
+// it when the node was fenced, and does not start the same instance again. It
+// waits until the node takes placements, because one with volumes can be
+// replaced nowhere else.
+func halted(a Assignment, nodes map[string]cluster.Node) bool {
+	s := trusted(a, nodes)
+	return s != nil && !a.retiring() && s.Phase == instance.PhaseStopped && nodes[a.Node].Schedulable()
+}
+
 func ready(a Assignment, nodes map[string]cluster.Node) bool {
 	s := trusted(a, nodes)
 	return s != nil && s.Ready && s.Phase == instance.PhaseReady
@@ -400,6 +409,7 @@ func (m *Master) reconcileCluster(now time.Time) error {
 	if err := m.collect(); err != nil {
 		errs = append(errs, err)
 	}
+	m.tryScaleIngress()
 	if err := m.repairBoxes(now); err != nil {
 		errs = append(errs, err)
 	}
@@ -792,7 +802,7 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 
 	mem := deploy.Member{Kind: "Workload", Name: w.Name, Phase: string(operation.Running)}
 	want := w.Spec.Replicas
-	systemOnly := systemPlacement(rec.Name, list)
+	home := placement(rec.Name, list)
 	var cur, old, gone []Assignment
 	stopping, leaving := 0, ""
 	for _, a := range all {
@@ -812,7 +822,7 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 				leaving = a.InstanceID
 			}
 		case currentFor(a, w) && !a.Replace && a.APIAccess == rec.apiAccessFor(w.Name) &&
-			(len(a.Volumes) != 0 || (nodes[a.Node].SystemWorker == systemOnly && !evicting(nodes[a.Node]))):
+			(len(a.Volumes) != 0 || (belongs(home, nodes[a.Node]) && !evicting(nodes[a.Node]))):
 			// A stateless instance on a draining or fenced node is replaced
 			// elsewhere like an outdated one; one with volumes stays with
 			// its data.
@@ -824,22 +834,21 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 	sort.Slice(cur, func(i, j int) bool { return cur[i].InstanceID < cur[j].InstanceID })
 	sort.Slice(old, func(i, j int) bool { return old[i].InstanceID < old[j].InstanceID })
 	readyCur, readyOld := 0, 0
-	if proven {
-		// A failed instance of a proven revision is an incident, not a bad
-		// revision: stop it so a replacement is placed below.
-		var live []Assignment
-		for _, a := range cur {
-			if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
-				stopping++
-				if err := m.stop(a, revs[a.InstanceID]); err != nil {
-					return mem, "", false, err
-				}
-				continue
+	// A failed instance of a proven revision is an incident, not a bad
+	// revision, and a halted one says nothing about its revision: stop it so
+	// a replacement is placed below.
+	var live []Assignment
+	for _, a := range cur {
+		if s := trusted(a, nodes); halted(a, nodes) || proven && s != nil && s.Phase == instance.PhaseFailed {
+			stopping++
+			if err := m.stop(a, revs[a.InstanceID]); err != nil {
+				return mem, "", false, err
 			}
-			live = append(live, a)
+			continue
 		}
-		cur = live
+		live = append(live, a)
 	}
+	cur = live
 	for _, a := range cur {
 		if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
 			reason := s.Reason
@@ -928,6 +937,9 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 		keep = append(keep, a)
 	}
 	old = keep
+	if rec.Name == IngressBox {
+		coveredFirst(old, cur, nodes)
+	}
 	// Retire ready old instances while availability (ready instances, never
 	// counting stopping ones) stays at or above replicas-maxUnavailable.
 	for len(old) > 0 && readyCur+readyOld-1 >= minAvailable {
@@ -993,7 +1005,6 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	// Only nodes that report place new instances: a registration whose
 	// agent never ran, or a silent node, would leave them pending.
 	req.Now, req.HeartbeatGrace = now, HeartbeatGrace
-	req.SystemOnly = systemPlacement(rec.Name, list)
 	// Capacity is shared by every Box: reserve it under the placement lock,
 	// from the assignments as they are now, not as this pass first read
 	// them (another Box may have been placed since).
@@ -1003,6 +1014,8 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	if err != nil {
 		return mem, "", false, err
 	}
+	placeFor(&req, rec.Name, list)
+	oneIngressPerNode(&req, rec.Name, w, fresh)
 	fit := withAllocations(list, fresh)
 	if wait, failure, err := m.provisionVolumes(rec, req, fit, now); err != nil {
 		return mem, "", false, err

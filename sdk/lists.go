@@ -100,6 +100,8 @@ type Volume struct {
 	Owner      string `json:"owner,omitempty"`
 	Generation uint64 `json:"generation,omitempty"`
 	UsedBy     string `json:"usedBy,omitempty"` // the running instance that mounts it
+	// SizeBytes is the most that it may hold; 0 when it has no size.
+	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// Usage is nil when it is not known: the worker's filesystem has no
 	// quotas, the worker is silent, or it or the master is older.
 	Usage *VolumeUsage `json:"usage,omitempty"`

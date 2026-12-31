@@ -243,7 +243,9 @@ up, bounded by min/max, and unchanged within the tolerance (default 10%).
 - Scale-down is postponed during a rollout, when some replica is not ready or
   samples are missing, and during the cooldown after the last change (default
   3 minutes); it uses the highest recommendation within the stabilization
-  window (default 5 minutes).
+  window (default 5 minutes), and waits until it has a whole window of them.
+  So nothing is scaled down in the first 5 minutes of a workload or after a
+  restart of the master.
 - Min/max changes apply at once.
 - Desired replicas that cannot be placed are reported as pending capacity.
 

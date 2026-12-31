@@ -52,7 +52,17 @@ type header struct {
 type Member struct {
 	Kind string `yaml:"kind" json:"kind"`
 	Name string `yaml:"name" json:"name"`
+	// Size is the most that a Volume may hold, such as 10Gi, or SizeNone.
+	// Without one the volume keeps the size that it has, if any.
+	Size string `yaml:"size,omitempty" json:"size,omitempty"`
 }
+
+// SizeNone removes the size of a volume.
+const SizeNone = "none"
+
+// MinVolumeSize is the smallest size of a volume. Btrfs needs some room of its
+// own in each.
+const MinVolumeSize = 16 << 20
 
 // BoxSpec lists the Box's members.
 type BoxSpec struct {
@@ -83,6 +93,9 @@ type ResourceList struct {
 	CPU    string `yaml:"cpu,omitempty" json:"cpu,omitempty"`
 	Memory string `yaml:"memory,omitempty" json:"memory,omitempty"`
 	PIDs   int64  `yaml:"pids,omitempty" json:"pids,omitempty"`
+	// Storage, a limit only, is the most that an instance may write outside
+	// its volumes.
+	Storage string `yaml:"storage,omitempty" json:"storage,omitempty"`
 }
 
 // Resources are requests and limits.
@@ -169,7 +182,7 @@ type ConfigEnvRef struct {
 // MaxConfigRefs bounds the Config references of one workload.
 const MaxConfigRefs = 16
 
-// Probe is an HTTP readiness probe.
+// Probe is an HTTP check: a GET that answers 2xx or 3xx passes.
 type Probe struct {
 	Path string `yaml:"path" json:"path"`
 	Port int    `yaml:"port" json:"port"`
@@ -318,10 +331,14 @@ type WorkloadSpec struct {
 	// them when it recorded the revision: a changed Secret changes the spec
 	// and rolls the workload out. Never written in a manifest.
 	SecretVersions map[string]string `yaml:"-" json:"secretVersions,omitempty"`
-	Readiness      *Probe            `yaml:"readiness,omitempty" json:"readiness,omitempty"`
-	Init           *Init             `yaml:"init,omitempty" json:"init,omitempty"`
-	Scaling        Scaling           `yaml:"scaling" json:"scaling"`
-	Rollout        Rollout           `yaml:"rollout,omitempty" json:"rollout,omitempty"`
+	// Readiness says whether an instance gets traffic, for as long as it runs.
+	Readiness *Probe `yaml:"readiness,omitempty" json:"readiness,omitempty"`
+	// Liveness says whether an instance still works. One that fails it
+	// several times in a row is stopped and replaced.
+	Liveness *Probe  `yaml:"liveness,omitempty" json:"liveness,omitempty"`
+	Init     *Init   `yaml:"init,omitempty" json:"init,omitempty"`
+	Scaling  Scaling `yaml:"scaling" json:"scaling"`
+	Rollout  Rollout `yaml:"rollout,omitempty" json:"rollout,omitempty"`
 	// ProgressDeadline fails a rollout that has not converged in this long
 	// (default 10m).
 	ProgressDeadline string `yaml:"progressDeadline,omitempty" json:"progressDeadline,omitempty"`
@@ -830,6 +847,14 @@ func validate(b *Bundle, p *problems) {
 			p.add(where, "member %s listed twice", key)
 		}
 		members[key] = true
+		if m.Size != "" && m.Size != SizeNone {
+			if n, err := quantity.ParseMemoryBytes(m.Size); err != nil || n < MinVolumeSize {
+				p.add(where, "member %s: size %q must be a quantity of at least 16Mi, such as 10Gi, or none", key, m.Size)
+			}
+		}
+		if m.Size != "" && m.Kind != "Volume" {
+			p.add(where, "member %s: only a Volume has a size", key)
+		}
 		if m.Kind == "Volume" {
 			b.Volumes = append(b.Volumes, m.Name)
 		}
@@ -1008,8 +1033,8 @@ func validateCronJob(c Named[CronJobSpec], members map[string]bool, p *problems)
 	if len(j.Volumes) > 0 {
 		p.add(at, "job.volumes are not supported yet: a volume has a single writer, its Workload")
 	}
-	if j.Readiness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" {
-		p.add(at, "job takes no readiness, init, scaling, rollout, progressDeadline, or whenNodeLost")
+	if j.Readiness != nil || j.Liveness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" {
+		p.add(at, "job takes no readiness, liveness, init, scaling, rollout, progressDeadline, or whenNodeLost")
 	}
 	j.Replicas = 1
 	checkWorkload(at+" job", j, members, p)
@@ -1094,6 +1119,14 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 	}
 	if s.Resources.Limits.PIDs < 0 {
 		p.add(at, "resources.limits.pids must not be negative")
+	}
+	if s.Resources.Requests.Storage != "" {
+		p.add(at, "resources.requests has no storage: set resources.limits.storage")
+	}
+	if v := s.Resources.Limits.Storage; v != "" {
+		if n, err := quantity.ParseMemoryBytes(v); err != nil || n < MinVolumeSize {
+			p.add(at, "resources.limits.storage %q must be a quantity of at least 16Mi, such as 1Gi", v)
+		}
 	}
 	mounts := map[string]bool{}
 	for _, v := range s.Volumes {
@@ -1217,6 +1250,11 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 	if r := s.Readiness; r != nil {
 		if !strings.HasPrefix(r.Path, "/") || !port(r.Port) {
 			p.add(at, "readiness needs an absolute path and a port 1-65535")
+		}
+	}
+	if l := s.Liveness; l != nil {
+		if !strings.HasPrefix(l.Path, "/") || !port(l.Port) {
+			p.add(at, "liveness needs an absolute path and a port 1-65535")
 		}
 	}
 	if in := s.Init; in != nil && in.Timeout != "" {

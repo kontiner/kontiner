@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/savana-id/kontiner/internal/api"
@@ -87,11 +88,13 @@ const minSyncGap = 100 * time.Millisecond
 // keep running; when the master says the node is fenced, every instance is
 // stopped (the master may already have replaced them elsewhere).
 type Syncer struct {
-	API      MasterAPI
-	Exec     Executor
-	Version  string
-	Address  string
-	Disk     func() (free int64, pressure bool)
+	API     MasterAPI
+	Exec    Executor
+	Version string
+	Address string
+	Disk    func() (free int64, pressure bool)
+	// Clean, when set, frees disk space. It runs while Disk reports pressure.
+	Clean    func()
 	Log      io.Writer
 	Interval time.Duration
 	// Moves, when set, cleans up interrupted volume moves after each
@@ -122,6 +125,9 @@ type Syncer struct {
 	// over the short time between two triggered syncs is mostly noise.
 	cpuAt   map[string]time.Time
 	cpuLast map[string]*float64
+
+	cleaned  time.Time
+	cleaning atomic.Bool
 
 	epoch uint64
 	// cpEpoch is the control-plane epoch of the latest assignment list.
@@ -213,11 +219,22 @@ func watchChanges(ctx context.Context, w ChangeWatcher, wake chan<- struct{}) {
 	}
 }
 
+// cleanEvery is how often a worker under disk pressure looks for more to
+// remove.
+const cleanEvery = time.Minute
+
 // Sync performs one round.
 func (s *Syncer) Sync(ctx context.Context) error {
 	free, pressure := int64(0), false
 	if s.Disk != nil {
 		free, pressure = s.Disk()
+	}
+	if pressure && s.Clean != nil && time.Since(s.cleaned) >= cleanEvery && s.cleaning.CompareAndSwap(false, true) {
+		s.cleaned = time.Now()
+		go func() {
+			defer s.cleaning.Store(false)
+			s.Clean()
+		}()
 	}
 	rep := api.StatusReport{
 		FenceEpoch: s.epoch, ControlPlaneEpoch: s.cpEpoch, AgentVersion: s.Version, Address: s.Address,
@@ -227,6 +244,9 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		rep.Features = append(rep.Features, cluster.FeatureVolumeMove)
 	}
 	if s.Volumes != nil {
+		if s.Volumes.Quotas != nil {
+			rep.Features = append(rep.Features, cluster.FeatureStorageLimits)
+		}
 		names, err := s.Volumes.Names()
 		if err != nil {
 			return fmt.Errorf("list volumes: %w", err)
@@ -286,6 +306,9 @@ func (s *Syncer) Sync(ctx context.Context) error {
 				}
 			}
 		}
+	}
+	if s.Volumes != nil { // before an instance writes to them
+		errs = append(errs, s.Volumes.Limit(ctx, list.VolumeSizes, list.MeasureVolumes)...)
 	}
 	// After a control-plane restore the master holds workloads with
 	// volumes until every worker has confirmed its copies: start none that

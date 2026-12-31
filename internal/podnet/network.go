@@ -101,10 +101,65 @@ func New(ctx context.Context, o Options) (*Network, error) {
 		<-ctx.Done()
 		n.proxy.Close()
 	}()
+	go n.watchRoutes(routeCheckEvery)
 	if n.portMode == NodePortAuto {
 		go n.watchFirewall(firewallCheckEvery)
 	}
 	return n, nil
+}
+
+// routeCheckEvery is how often the routes to the other workers are checked.
+const routeCheckEvery = 5 * time.Second
+
+// watchRoutes puts back what the host lost. The kernel drops the routes when
+// the interface goes down or loses its address, for example with its DHCP
+// lease, and the plan does not change by that.
+func (n *Network) watchRoutes(every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	last := ""
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-t.C:
+		}
+		restored, err := n.restoreRoutes(n.ctx)
+		switch {
+		case n.ctx.Err() != nil:
+			return
+		case err != nil:
+			if s := err.Error(); s != last { // the network may be down for long
+				last = s
+				fmt.Fprintf(n.log, "network: restore the routes to other workers: %v\n", err)
+			}
+		default:
+			last = ""
+			if restored {
+				fmt.Fprintln(n.log, "network: restored the routes to other workers, which the host had lost")
+			}
+		}
+	}
+}
+
+// restoreRoutes applies the host part of the last plan again if a route is
+// missing. It reports whether it did.
+func (n *Network) restoreRoutes(ctx context.Context) (bool, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.hostKey == "" || n.hostKey != n.plan.hostKey() {
+		return false, nil // no plan yet, or Apply still tries it
+	}
+	have, err := peerRoutes(ctx, n.runner)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range n.plan.Peers {
+		if !slices.ContainsFunc(have, func(r hostRoute) bool { return r.Dst == p.Subnet && r.Gateway == p.Address }) {
+			return true, applyHost(ctx, n.runner, n.plan)
+		}
+	}
+	return false, nil
 }
 
 // Apply brings the worker in line with the master's plan: bridge and

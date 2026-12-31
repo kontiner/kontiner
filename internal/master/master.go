@@ -175,7 +175,8 @@ func Restore(dataDir string, r io.Reader) (int64, error) {
 // RestoreWith is Restore for the store o selects. With an external etcd
 // cluster, every master must be stopped first: that cannot be checked here.
 func RestoreWith(dataDir string, o StoreOptions, r io.Reader) (int64, error) {
-	return RestoreChecked(dataDir, o, r, RestoreOptions{})
+	res, err := RestoreChecked(dataDir, o, r, RestoreOptions{})
+	return res.Epoch, err
 }
 
 // RestoreOptions tune a restore.
@@ -183,35 +184,50 @@ type RestoreOptions struct {
 	// Force restores even when CheckRestore finds agents that cannot take
 	// part safely (the operator has upgraded or stopped them).
 	Force bool
+	// NewHost says that the old master host is gone for good, with its system
+	// worker: the one on this host may take its place.
+	NewHost bool
+}
+
+// RestoreResult is what a restore did.
+type RestoreResult struct {
+	Epoch int64 // of the control plane
+	// LostVolumes were on the system worker of the old host (NewHost).
+	LostVolumes []string
 }
 
 // RestoreChecked validates the backup and the agents it records
 // (CheckRestore), replaces the state, and starts the restore hold: workloads
 // with volumes stay inactive and no volume copy is deleted until every
 // worker has resynced and reported its copies (see RestoreHold).
-func RestoreChecked(dataDir string, o StoreOptions, r io.Reader, ro RestoreOptions) (int64, error) {
+func RestoreChecked(dataDir string, o StoreOptions, r io.Reader, ro RestoreOptions) (res RestoreResult, err error) {
 	raw, err := io.ReadAll(r)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	if problems, err := CheckRestore(bytes.NewReader(raw)); err != nil {
-		return 0, err
+		return res, err
 	} else if len(problems) > 0 && !ro.Force {
-		return 0, fmt.Errorf("%w:\n  %s\nupgrade (or stop and fence) these workers, or pass --force", ErrRestoreUnsafe, strings.Join(problems, "\n  "))
+		return res, fmt.Errorf("%w:\n  %s\nupgrade (or stop and fence) these workers, or pass --force", ErrRestoreUnsafe, strings.Join(problems, "\n  "))
 	}
 	kv, err := openState(dataDir, o)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	defer kv.Close()
-	epoch, err := kv.Import(bytes.NewReader(raw), false)
+	res.Epoch, err = kv.Import(bytes.NewReader(raw), false)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
-	if err := beginRestoreHold(kv, epoch, time.Now()); err != nil {
-		return epoch, fmt.Errorf("restored, but the restore hold was not recorded: %w", err)
+	if err := beginRestoreHold(kv, res.Epoch, time.Now()); err != nil {
+		return res, fmt.Errorf("restored, but the restore hold was not recorded: %w", err)
 	}
-	return epoch, nil
+	if ro.NewHost {
+		if res.LostVolumes, err = releaseSystemWorker(kv); err != nil {
+			return res, fmt.Errorf("restored, but the old system worker is still registered: %w", err)
+		}
+	}
+	return res, nil
 }
 
 // ErrRestoreUnsafe means the backup records workers that cannot take part in

@@ -2,6 +2,7 @@ package image
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -55,7 +56,7 @@ func (p Puller) Ensure(ctx context.Context, ref Reference, plat Platform) (Diges
 		st.Discard()
 		return Digest{}, fmt.Errorf("fetch %s: %w", dig, err)
 	}
-	if err := st.SaveConfig(cfg); err != nil {
+	if err := errors.Join(st.SaveConfig(cfg), st.MarkPulled()); err != nil {
 		st.Discard()
 		return Digest{}, err
 	}

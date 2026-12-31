@@ -79,7 +79,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, id Identity) {
 		invalidManifest(w, err)
 		return
 	}
-	if err := s.M.CheckBoxLimits(b); err != nil {
+	if err := s.M.CheckBoxLimits(b, true); err != nil {
 		invalidManifest(w, err)
 		return
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/savana-id/kontiner/internal/api"
 	"github.com/savana-id/kontiner/internal/ca"
+	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/master"
 	"github.com/savana-id/kontiner/internal/store"
 )
@@ -440,9 +441,10 @@ func runMasterRestore(args []string, stdout, stderr io.Writer) int {
 	dataDir := fs.String("data-dir", "/var/lib/kontiner", "master data directory")
 	from := fs.String("from", "", "backup file written by `kt master backup`")
 	force := fs.Bool("force", false, "restore even if the backup records workers that cannot honour the restore hold")
+	newHost := fs.Bool("new-host", false, "the old master host is gone for good: the system worker of this host takes the place of the old one")
 	storeOpts := etcdFlags(fs)
 	if err := fs.Parse(args); err != nil || *from == "" {
-		fmt.Fprintln(stderr, "Usage: kt master restore --from FILE [--force]   (with the master stopped)")
+		fmt.Fprintln(stderr, "Usage: kt master restore --from FILE [--new-host] [--force]   (with the master stopped)")
 		return 2
 	}
 	so, err := storeOpts()
@@ -456,13 +458,19 @@ func runMasterRestore(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer f.Close()
-	epoch, err := master.RestoreChecked(*dataDir, so, f, master.RestoreOptions{Force: *force})
+	res, err := master.RestoreChecked(*dataDir, so, f, master.RestoreOptions{Force: *force, NewHost: *newHost})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "state restored; control-plane epoch is now %d.\n", epoch)
+	fmt.Fprintf(stdout, "state restored; control-plane epoch is now %d.\n", res.Epoch)
 	fmt.Fprintln(stdout, "Restore hold: workloads with volumes stay stopped and no volume copy is deleted until every worker has resynced and reported its copies. Start the master, then follow it with `kt restore status`.")
+	if len(res.LostVolumes) > 0 {
+		fmt.Fprintln(stdout, "The old system worker held these volumes. Restore them before you start this host, or it makes empty ones:")
+		for _, v := range res.LostVolumes {
+			fmt.Fprintf(stdout, "  kt backup restore %s --as %s --node %s --identity FILE\n", v, v, cluster.SystemWorkerName)
+		}
+	}
 	return 0
 }
 

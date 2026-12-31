@@ -4,12 +4,13 @@ import "sync"
 
 // DiskPressure decides when the worker reports disk pressure. Pressure starts
 // when free space drops below the threshold (the larger of MinFreeBytes and
-// MinFreeRatio of the filesystem) and clears only once free space is back
+// MinFreeRatio of the filesystem, but at most MaxFreeRatio) and clears only once free space is back
 // above the threshold plus ReleaseMargin, so a node near the line does not
 // flap between schedulable and not.
 type DiskPressure struct {
 	MinFreeBytes  int64
 	MinFreeRatio  float64
+	MaxFreeRatio  float64 // so that a small disk is not always full; 0: no limit
 	ReleaseMargin float64 // fraction of the threshold; default 0.1
 
 	mu     sync.Mutex
@@ -20,6 +21,9 @@ func (p *DiskPressure) threshold(total int64) int64 {
 	t := p.MinFreeBytes
 	if byRatio := int64(p.MinFreeRatio * float64(total)); byRatio > t {
 		t = byRatio
+	}
+	if most := int64(p.MaxFreeRatio * float64(total)); p.MaxFreeRatio > 0 && t > most {
+		t = most
 	}
 	return t
 }

@@ -583,6 +583,7 @@ type boxDescription struct {
 	LastOperationPhase    string                  `json:"lastOperationPhase"`
 	LastOperationReason   string                  `json:"lastOperationReason"`
 	Limits                *master.BoxLimitsStatus `json:"limits"`
+	Warnings              []string                `json:"warnings"`
 	Members               []struct {
 		Kind, Name, Phase, Reason string
 	} `json:"members"`
@@ -615,6 +616,9 @@ func printDescribe(w io.Writer, raw []byte, now time.Time) {
 		st.Name, st.Revision, last, st.LastOperation, st.LastOperationPhase)
 	if st.LastOperationReason != "" {
 		fmt.Fprintf(w, "Reason:           %s\n", st.LastOperationReason)
+	}
+	for _, m := range st.Warnings {
+		fmt.Fprintf(w, "Warning:          %s\n", m)
 	}
 	if st.Limits != nil {
 		fmt.Fprintln(w)

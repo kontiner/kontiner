@@ -9,6 +9,7 @@
 //	GET  /api/v1/nodes/{name}              operator
 //	POST /api/v1/nodes/{name}/cordon       operator
 //	POST /api/v1/nodes/{name}/uncordon     operator
+//	POST /api/v1/nodes/{name}/ingress      operator                   may run the ingress controller (DELETE: not any more)
 //	POST /api/v1/nodes/{name}/drain        operator                   cordon, move stateless instances away
 //	GET  /api/v1/nodes/{name}/drain        operator                   what is left on the node
 //	GET  /api/v1/nodes/{name}/drain/preview operator                  what a drain would do; changes nothing
@@ -92,6 +93,8 @@ const (
 	// CodeStaleEpoch: a worker report under a control-plane epoch from
 	// before a restore; fetch assignments again.
 	CodeStaleEpoch = "stale_epoch"
+	// CodeMeasuring: a worker counts what volumes hold; try again soon.
+	CodeMeasuring = "measuring"
 )
 
 // Server serves the v1 API for a master.
@@ -210,7 +213,7 @@ func (s *Server) routes() (*router, error) {
 	mux.HandleFunc("POST /api/v1/boxes/{name}/workloads/{workload}/restart", s.requireID(s.restartWorkload, ca.RoleOperator, ca.RoleDeployer))
 	mux.HandleFunc("DELETE /api/v1/instances/{id}", s.requireID(s.replaceInstance, ca.RoleOperator, ca.RoleDeployer))
 	mux.HandleFunc("GET /api/v1/ingress/config", s.require(s.ingressConfig, ca.RoleWorker))
-	mux.HandleFunc("POST /api/v1/ingress/ack", s.require(s.ingressAck, ca.RoleWorker))
+	mux.HandleFunc("POST /api/v1/ingress/ack", s.requireID(s.ingressAck, ca.RoleWorker))
 	mux.HandleFunc("GET /api/v1/ingress/traefik", s.require(s.traefikConfig, ca.RoleIngress, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/ingress/credentials", s.require(s.ingressCredentials, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/portal/identity", s.require(s.portalIdentity, ca.RoleOperator))

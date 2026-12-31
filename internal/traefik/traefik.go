@@ -1,6 +1,7 @@
 // Package traefik builds the ingress controller that kt setup traefik
-// installs: one Traefik for every Ingress of every Box, in the system Box
-// master.IngressBox (on the master's own worker when it has one).
+// installs: it serves every Ingress of every Box, in the system Box
+// master.IngressBox, with one instance on the master's own worker, when it has
+// one, and on each node marked for it (kt node ingress).
 //
 // Traefik reads its routes from the master (GET /api/v1/ingress/traefik,
 // Traefik's HTTP provider, over mTLS with an ingress identity), so an
@@ -85,6 +86,7 @@ const (
 const (
 	GenerationMiddleware = "kontiner-generation"
 	GenerationHeader     = "X-Kontiner-Generation"
+	generationPath       = "/api/http/middlewares/" + GenerationMiddleware + "@http"
 )
 
 // ConfigPath is the master route Traefik polls.
@@ -99,6 +101,8 @@ type Options struct {
 	Key       string
 	HTTPPort  int
 	HTTPSPort int
+	// Replicas is one for each node that runs it (default 1).
+	Replicas int
 }
 
 type doc struct {
@@ -146,7 +150,7 @@ func Manifest(o Options) ([]byte, error) {
 	docs := []doc{
 		newDoc("Box", Box, map[string]any{"members": members}),
 		newDoc("Workload", Workload, manifest.WorkloadSpec{
-			Image: Image, Replicas: 1,
+			Image: Image, Replicas: max(o.Replicas, 1),
 			Args: []string{"--configFile=" + StaticConfig},
 			Resources: manifest.Resources{Requests: manifest.ResourceList{CPU: "100m", Memory: "64Mi"},
 				Limits: manifest.ResourceList{CPU: "1000m", Memory: "512Mi", PIDs: 512}},
@@ -154,10 +158,13 @@ func Manifest(o Options) ([]byte, error) {
 				{Path: StaticConfig, Content: staticConfig(strings.TrimSuffix(o.MasterURL, "/"))},
 				{Path: CAFile, Content: o.CA}, {Path: CertFile, Content: o.Cert}, {Path: KeyFile, Content: o.Key},
 			},
-			Readiness: &manifest.Probe{Path: "/ping", Port: APIPort},
-			// One Traefik owns the host ports: stop the old one first, and
-			// never scale it out.
-			Rollout:          manifest.Rollout{MaxSurge: ptr(0), MaxUnavailable: ptr(1)},
+			// Ready once it has routes: one that starts while the master is
+			// down would answer every request with 404.
+			Readiness: &manifest.Probe{Path: generationPath, Port: APIPort},
+			// The agent holds the host ports and sends new connections to
+			// the new Traefik once it is ready, so the old one stops last.
+			// The master sets the number, by the nodes for it.
+			Rollout:          manifest.Rollout{MaxSurge: ptr(1), MaxUnavailable: ptr(0)},
 			Scaling:          manifest.Scaling{Mode: "manual"},
 			ProgressDeadline: "10m",
 		}),
@@ -387,5 +394,5 @@ func LoadedGeneration(body []byte) (uint64, error) {
 // GenerationURL is where the agent reads the loaded generation from a
 // Traefik instance at ip.
 func GenerationURL(ip string) string {
-	return "http://" + ip + ":" + strconv.Itoa(APIPort) + "/api/http/middlewares/" + GenerationMiddleware + "@http"
+	return "http://" + ip + ":" + strconv.Itoa(APIPort) + generationPath
 }

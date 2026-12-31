@@ -18,6 +18,7 @@ const nodeOpsUsage = `Usage:
   kt node cordon NAME          No new placements on the node
   kt node uncordon NAME        Schedulable again (clears cordon and drain)
   kt node drain NAME [--wait]  Cordon and move stateless instances elsewhere
+  kt node ingress NAME [--off] The node may run Traefik too, beside its applications
   kt node fence NAME           Isolate a node suspected to have failed
   kt node unfence NAME --method stop|power|storage (--all | --instances ID,... --volumes NAME,...)
                                Clear the fence with stop evidence (the node stays cordoned)`
@@ -29,7 +30,7 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 		return 0, false
 	}
 	switch args[0] {
-	case "cordon", "uncordon", "drain", "fence", "unfence":
+	case "cordon", "uncordon", "drain", "ingress", "fence", "unfence":
 	default:
 		return 0, false
 	}
@@ -47,6 +48,7 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 	all := fs.Bool("all", false, "unfence: the evidence covers every instance and volume recorded at fencing")
 	instances := fs.String("instances", "", "unfence: comma-separated instances proven stopped")
 	volumes := fs.String("volumes", "", "unfence: comma-separated volumes proven unmounted")
+	off := fs.Bool("off", false, "ingress: the node may not run Traefik any more")
 	o := connFlags(fs)
 	if err := fs.Parse(args[2:]); err != nil {
 		return 2, true
@@ -90,15 +92,23 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 		printNode(stdout, n, *output, "unfenced (still cordoned: kt node uncordon "+name+" when it is good)")
 		return 0, true
 	}
+	httpMethod := "POST"
+	if verb == "ingress" && *off {
+		httpMethod = "DELETE"
+	}
 	var n cluster.Node
-	if err := c.JSON(ctx, "POST", path, nil, &n); err != nil {
+	if err := c.JSON(ctx, httpMethod, path, nil, &n); err != nil {
 		return apiExit(err, stderr), true
 	}
 	msg := map[string]string{
 		"cordon":   "cordoned",
 		"uncordon": "schedulable",
+		"ingress":  "runs Traefik too, once kt setup traefik has installed it (kt get instances --box traefik)",
 		"fence":    "fenced; its stateless instances are being replaced elsewhere",
 	}[verb]
+	if httpMethod == "DELETE" {
+		msg = "runs no Traefik any more"
+	}
 	if verb == "fence" && n.FenceInfo != nil {
 		msg += fmt.Sprintf(" (epoch %d). To unfence, prove these stopped: instances %v, volumes %v",
 			n.FenceInfo.Epoch, n.FenceInfo.Instances, n.FenceInfo.Volumes)

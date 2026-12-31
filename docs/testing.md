@@ -1,94 +1,46 @@
-# Lab failure tests (KON-4.9)
+# Failure tests
 
-The four scenarios below follow the failure table in [DESIGN.md](../DESIGN.md).
-The logic of each scenario is tested without hosts in `internal/scenario`
-(`go test ./internal/scenario`). The lab tests below are still required before
-KON-4.9 counts as done, because they prove behavior that only shows up with
-real runc, NGINX, etcd, and networking.
+What a cluster does when something breaks, tested on real machines. `go test ./internal/scenario` checks the same rules without hosts, but not runc, Traefik, etcd, and the network. Run these before a release that changes one of them. The last results are in the [plan](../PLAN.md#reliability).
 
-## Prerequisites
+Never run them on a cluster that someone depends on.
 
-- One master and three joined Btrfs workers (`w1`, `w2`, `w3`), one ingress
-  worker, and the observability Box (Prometheus, Loki, Grafana).
-- A stateless `web` workload with 4 replicas, readiness `/ready`, and a Service
-  and Ingress `notes.lab.example`.
-- A stateful `db` workload with the volume `db-data`.
-- An HTTP load generator outside the cluster, for example
-  `hey -z 10m -c 50 https://notes.lab.example/`.
-- Record every step: time, command, operation ID, and result. Keep the load
-  generator's logs to see errors and latency.
+## Prepare
+
+- Two workers (`w1`, `w2`) are enough. The master may share a host with `w1`.
+- [Traefik on both](networking.md#an-entrance-that-survives-a-lost-node).
+- `shop`: a workload without volumes, 4 replicas, an HTTP `readiness` check, and an Ingress. The application should answer with its host name, and let you make the readiness check fail.
+- `st`: a workload with one replica and a volume on `w2`.
+- A load generator outside the cluster that opens a new connection for each request, about 40 a second, and records the time, the status, and the host name of each answer.
 
 ## 1. Load balancing
 
-1. Run load for 10 minutes. In Grafana (the Service, Ingress, and NGINX
-   dashboard), check that requests spread across all four backends with no 5xx.
-2. `kt get instances --box web`: replicas are spread out, no more than 2 per
-   worker.
-3. Make one replica fail readiness, for example with an application debug
-   endpoint or by blocking its port. Within one probe cycle, that backend
-   leaves the upstream (`nginx -T` on the ingress worker) and client errors stop
-   growing once it has left.
-4. Stop every replica: the Ingress answers 503, not a timeout.
+1. Send load to each node. Every replica answers, also those on the other node.
+2. Make the readiness check of one replica fail. Within 15 seconds it gets no more requests, and no request fails.
+3. Make it pass again. The replica gets requests again.
+4. Make it fail on all replicas. Traefik answers 503 at once, without a timeout.
 
-**Passes if** no request reaches a non-ready backend after one probe cycle,
-and 503 appears when there are no backends.
+## 2. A lost worker
 
-## 2. Lost worker and recovery
+1. With load on `w1`, take the network of `w2` down (`ip link set <interface> down` on its console). Do not power it off.
+2. After 30 seconds `kt get nodes` shows `NotReady`, and the replicas of `shop` are replaced on `w1`. `st` is not: its instance still runs on `w2`. From then on no request fails.
+3. Run `kt node fence w2`, and bring the network back. `w2` stops all its instances and gets no new ones. It has the routes to the other workers again (`ip route show proto 201`).
+4. `kt node unfence w2 --method stop --instances none --volumes none` is refused, because it does not prove that `st` stopped.
+5. `kt node unfence w2 --method stop --all`, then `kt node uncordon w2`. `st` comes back on `w2` as a new instance, and requests through `w2` reach the replicas on `w1`.
 
-1. While load is running, cut `w2`'s network (`ip link set <if> down` or block
-   it in the firewall). Do not power it off.
-2. After the heartbeat limit, `kt get nodes` shows `w2` as `NotReady`. The `web`
-   replicas on `w2` are replaced on other workers and `w2`'s routes are
-   removed from NGINX.
-3. During the partition, check that the instances on `w2` keep running
-   locally. Restore the network: `w2` stops the copies that were replaced, and
-   takes new instances again.
-4. Cut the network again and run `kt node fence w2`. Restore the network: the
-   `w2` agent is rejected with its old token, and `w2` gets no placements until
-   proof of stop is given (`stop`, `power`, or `storage`) and the operator runs
-   uncordon.
-5. Repeat with the worker that holds `db-data`: the volume must not be mounted
-   writable on another worker before the proof of stop covers that volume.
-
-**Passes if** client errors only happen during the detection window, there
-are never two writers of `db-data`, and `w2` comes back cordoned after the
-fence.
+**Fails if** `st` ever runs twice, or if something needs a restart of the worker to recover.
 
 ## 3. Disk pressure
 
-1. On `w1`, fill the data filesystem until it is below the threshold (default:
-   the larger of 5 GiB or 5% of capacity), for example with
-   `fallocate -l <size> /var/lib/kontiner/fill`.
-2. `kt get nodes` and the "Worker tekanan disk" (workers under disk pressure)
-   panel show pressure on `w1`. Scale `web` up: new replicas are not placed on
-   `w1`. Moving a volume to `w1` is rejected with a disk pressure reason.
-3. Check that cached images no instance refers to and logs of deleted
-   instances are cleaned up. Active volumes, images of running instances, and
-   backups within retention are kept.
-4. Delete the filler file. The pressure clears once free space passes the
-   threshold plus a 10% margin, and `w1` accepts placements again.
+1. Run a Box with an image from a registry on `w2`, and delete the Box. The image stays in the cache.
+2. Fill the data filesystem of `w2` until less is free than the [limit](setup-worker.md#when-the-disk-fills-up): `fallocate -l <size> /var/lib/kontiner/fill`.
+3. `kt get nodes` shows `diskPressure`. The unused image is removed, and those of running instances stay.
+4. Scale `shop` up: no new replica on `w2`. Restart `st`: it comes back on `w2`, where its volume is.
+5. Delete the file. The pressure ends within a minute, and `w2` gets new replicas.
 
-**Passes if** there is no new placement or staging on `w1` during the
-pressure, and no active data is deleted.
+## 4. A lost control plane
 
-## 4. Lost control plane
+1. With load on both nodes, kill the master process. `kt` fails at once with a clear error, and requests are still answered.
+2. With the master still down, take the network of `w2` down for two seconds. The routes between the workers come back without the master.
+3. Start the master. Both nodes are `Ready` within seconds, and `kt get instances` shows the same instances as before.
 
-1. While load is running, stop the master API and etcd containers.
-2. Instances keep serving and NGINX keeps using the last routes. Client errors
-   do not grow. `kt apply` fails clearly instead of hanging.
-3. While the master is down, kill one `web` replica. NGINX marks it failed
-   through passive detection and the load moves to the other replicas.
-4. Restore etcd from the latest snapshot onto a new volume (see
-   [master setup](setup-master.md)), then start the API again.
-5. Nodes, workloads, cordons, and volume ownership return to the snapshot's
-   state. The control plane epoch goes up, worker reports for the old
-   generation are rejected, and assignments become consistent again with no
-   duplicate replicas.
-
-**Passes if** traffic to healthy backends is not interrupted while the master
-is down, and the state after the restore is consistent.
-
-## Results
-
-Write the result of each scenario (pass or fail, evidence, operation IDs,
-links to Grafana panels) in `need-review.md` under the KON-4.9 entry.
+To lose the master's host as well, follow [Rebuild the master](backup.md#rebuild-the-master).

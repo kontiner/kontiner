@@ -34,6 +34,8 @@ type lab struct {
 	// lost instances report Failed, as after their agent restarted and
 	// cleaned them up.
 	lost map[string]bool
+	// halted instances report Stopped, as after their agent saw the fence.
+	halted map[string]bool
 	// cores, when set, is the CPU use each ready instance reports.
 	cores *float64
 }
@@ -77,7 +79,7 @@ func newLab(t *testing.T, nodes ...cluster.Node) *lab {
 			t.Fatal(err)
 		}
 	}
-	return &lab{t: t, m: m, now: now, behave: map[string]string{}, unmount: true, ingress: true, silent: map[string]bool{}, ips: map[string]string{}, lost: map[string]bool{}}
+	return &lab{t: t, m: m, now: now, behave: map[string]string{}, unmount: true, ingress: true, silent: map[string]bool{}, ips: map[string]string{}, lost: map[string]bool{}, halted: map[string]bool{}}
 }
 
 func node(name string, cpu int64, vols ...string) cluster.Node {
@@ -119,6 +121,8 @@ func (l *lab) workers() {
 			switch {
 			case a.Stop:
 				r.Phase, r.VolumesUnmounted = instance.PhaseStopped, l.unmount
+			case l.halted[a.InstanceID]:
+				r.Phase, r.VolumesUnmounted = instance.PhaseStopped, true
 			case l.lost[a.InstanceID]:
 				r.Phase, r.Reason, r.VolumesUnmounted = instance.PhaseFailed, "agent restarted; instance cleaned up", true
 			case l.behave[tag] == "done": // a job that finished
@@ -141,7 +145,7 @@ func (l *lab) workers() {
 		if err != nil {
 			l.t.Fatal(err)
 		}
-		if _, err := l.m.AckIngress(c.Generation); err != nil {
+		if _, err := l.m.AckIngress("a", "", c.Generation); err != nil {
 			l.t.Fatal(err)
 		}
 	}
@@ -602,7 +606,7 @@ func TestIngressReadinessNeedsAcknowledgement(t *testing.T) {
 		!strings.HasSuffix(c.Routes[0].Backends[0].Address, ":8080") {
 		t.Errorf("routes = %+v", c.Routes)
 	}
-	if _, err := l.m.AckIngress(c.Generation + 5); !errors.Is(err, ErrFutureGeneration) {
+	if _, err := l.m.AckIngress("a", "", c.Generation+5); !errors.Is(err, ErrFutureGeneration) {
 		t.Errorf("future ack: %v", err)
 	}
 	l.ingress = true

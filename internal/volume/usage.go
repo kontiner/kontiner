@@ -14,8 +14,9 @@ import (
 )
 
 // Btrfs knows what a volume uses, and any limit, only while an administrator
-// has turned quotas on for the filesystem (btrfs quota enable): Kontiner does
-// not, as quotas slow snapshots down. The kernel shows them in
+// has turned quotas on for the filesystem (btrfs quota enable), or Kontiner
+// has because of a size: it leaves them off otherwise, as quotas slow snapshots
+// down. The kernel shows them in
 // /sys/fs/btrfs/FSID/qgroups, up to the last commit, about 30 seconds ago.
 
 const (

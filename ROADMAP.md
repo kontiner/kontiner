@@ -12,15 +12,15 @@ of the [Ingress regression test](TASK.md#verify-the-fix), nor in 10 across two
 nodes. Requests that take longer than 10 seconds need a longer `stopTimeout`.
 
 Other reliability milestones
-- Restore drills: a volume and a master, from [backups](docs/backup.md)
-- Failure tests on a real cluster: load balancing, a lost worker, disk pressure, a lost control plane ([test plan](docs/testing.md))
+- Restore drills: a volume and a master, from [backups](docs/backup.md). Both work on VMs ([results](PLAN.md#reliability)); not tried on a cluster in use
+- Failure tests on a real cluster: load balancing, a lost worker, disk pressure, a lost control plane ([test plan](docs/testing.md)). Passed on two VMs, after fixing three bugs they found ([results](PLAN.md#reliability))
 - A long run of real workloads without data loss
 
 ## Next
 
 - [Limits per Box](PLAN.md#resource-limits-per-box) on CPU, memory, and storage, with a size for each volume. Measure the impact of Btrfs quotas on snapshots before choosing defaults.
 - [When a node is lost](PLAN.md#when-a-node-is-lost): workloads without volumes are replaced; next, a standby copy for volumes with automatic failover. A volume never gets a second writer
-- [Gaps with Docker Swarm](PLAN.md#gaps-with-docker-swarm): more than one Traefik, replacing applications that hang, then more than one master. Node selection, one instance per node and UDP follow.
+- [Gaps with Docker Swarm](PLAN.md#gaps-with-docker-swarm): applications that hang are replaced, and Traefik runs on several nodes; next, more than one master. Node selection, one instance per node and UDP follow.
 - Finish CPU autoscaling for stateless workloads
 
 ## Later

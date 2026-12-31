@@ -10,7 +10,9 @@
 // on its own. Scale-down is deferred while samples are missing, a rollout is in
 // progress, or a replica is not ready; otherwise it uses the highest
 // recommendation within the stabilization window and waits out the cooldown
-// after the previous scale event. Bounds changes apply at once.
+// after the previous scale event. It also waits until there is a whole window
+// of recommendations: the history is only in memory, so it is empty for a new
+// workload, after a restart of the master, and after a window without samples. Bounds changes apply at once.
 package hpa
 
 import (
@@ -112,6 +114,7 @@ type recommendation struct {
 
 type state struct {
 	recs      []recommendation
+	since     time.Time // when recs started, after it was empty
 	lastScale time.Time
 	status    Status
 }
@@ -200,7 +203,7 @@ func decide(spec Spec, in Input, st *state) Decision {
 
 	ratio := util / spec.TargetCPUUtilization
 	if math.Abs(ratio-1) <= spec.Tolerance {
-		st.recs = append(pruned(st.recs, in.Now, spec.Stabilization), recommendation{in.Now, in.Current})
+		st.record(in.Now, in.Current, spec.Stabilization)
 		keep.Reason = "within tolerance"
 		return keep
 	}
@@ -218,11 +221,11 @@ func decide(spec Spec, in Input, st *state) Decision {
 		if missing {
 			raw = up
 		}
-		st.recs = append(pruned(st.recs, in.Now, spec.Stabilization), recommendation{in.Now, raw})
+		st.record(in.Now, raw, spec.Stabilization)
 		return Decision{Desired: raw, Utilization: util, HasSample: true, Reason: "CPU above target"}
 	}
 	if raw == in.Current {
-		st.recs = append(pruned(st.recs, in.Now, spec.Stabilization), recommendation{in.Now, raw})
+		st.record(in.Now, raw, spec.Stabilization)
 		keep.Reason = "rounding keeps current count"
 		return keep
 	}
@@ -236,7 +239,7 @@ func decide(spec Spec, in Input, st *state) Decision {
 		keep.Reason = "scale-down deferred: replica not ready or sample missing"
 		return keep
 	}
-	st.recs = append(pruned(st.recs, in.Now, spec.Stabilization), recommendation{in.Now, raw})
+	st.record(in.Now, raw, spec.Stabilization)
 	if !st.lastScale.IsZero() && in.Now.Sub(st.lastScale) < spec.ScaleDownCooldown {
 		keep.Reason = "scale-down deferred: cooldown after last scale"
 		return keep
@@ -249,7 +252,20 @@ func decide(spec Spec, in Input, st *state) Decision {
 		keep.Reason = "scale-down deferred: stabilization window"
 		return keep
 	}
+	if in.Now.Sub(st.since) < spec.Stabilization {
+		keep.Reason = "scale-down deferred: not enough history yet"
+		return keep
+	}
 	return Decision{Desired: stable, Utilization: util, HasSample: true, Reason: "CPU below target"}
+}
+
+// record adds a recommendation, and drops those older than the window.
+func (st *state) record(now time.Time, desired int, window time.Duration) {
+	st.recs = pruned(st.recs, now, window)
+	if len(st.recs) == 0 {
+		st.since = now
+	}
+	st.recs = append(st.recs, recommendation{now, desired})
 }
 
 func pruned(recs []recommendation, now time.Time, window time.Duration) []recommendation {

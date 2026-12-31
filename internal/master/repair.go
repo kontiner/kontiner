@@ -62,7 +62,7 @@ func (m *Master) repairBoxes(now time.Time) error {
 		}
 		if lost(a, silent) {
 			gone[a.Box], boxSet[a.Box] = append(gone[a.Box], a), true
-		} else if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
+		} else if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed || halted(a, nodes) {
 			failed[a.Box], boxSet[a.Box] = append(failed[a.Box], a), true
 		}
 	}
@@ -212,7 +212,9 @@ func (m *Master) replaceable(rec BoxRecord, gone []Assignment, all map[string]As
 			if err != nil {
 				return false, err
 			}
-			req.Now, req.HeartbeatGrace, req.SystemOnly = now, HeartbeatGrace, systemPlacement(rec.Name, list)
+			req.Now, req.HeartbeatGrace = now, HeartbeatGrace
+			placeFor(&req, rec.Name, list)
+			oneIngressPerNode(&req, rec.Name, w, all)
 			if len(scheduler.Schedule(req, 1, fit).Placements) > 0 {
 				return true, nil
 			}

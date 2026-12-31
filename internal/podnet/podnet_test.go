@@ -586,3 +586,36 @@ func get(t *testing.T, port int) string {
 	b, _ := io.ReadAll(c)
 	return string(b)
 }
+
+// The kernel drops the routes with the interface; the plan stays the same.
+func TestLostRoutesAreRestored(t *testing.T) {
+	ctx := context.Background()
+	r := &fakeRunner{links: map[string]bool{}}
+	n, _ := newTestNetwork(t, r)
+	if again, err := n.restoreRoutes(ctx); again || err != nil {
+		t.Errorf("without a plan: %v %v", again, err)
+	}
+	if err := n.Apply(ctx, plan()); err != nil {
+		t.Fatal(err)
+	}
+	add := "ip route replace 10.88.2.0/24 via 192.168.1.21 proto 201"
+	count := func() (c int) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for _, call := range r.calls {
+			if call == add {
+				c++
+			}
+		}
+		return c
+	}
+	set := func(routes string) { r.mu.Lock(); r.routes = routes; r.mu.Unlock() }
+	set(`[{"dst":"10.88.2.0/24","gateway":"192.168.1.21","dev":"eth0"}]`)
+	if again, err := n.restoreRoutes(ctx); again || err != nil || count() != 1 {
+		t.Errorf("routes in place: %v %v, added %d times", again, err, count())
+	}
+	set("[]")
+	if again, err := n.restoreRoutes(ctx); !again || err != nil || count() != 2 {
+		t.Errorf("routes lost: %v %v, added %d times", again, err, count())
+	}
+}

@@ -17,14 +17,24 @@ kt get vol      # STATUS "Creating on worker-a", then "Ready"
 
 The same name on another node is rejected (409).
 
-Kontiner sets no size limit on a volume: it can grow until the node's disk is full. To see what each volume uses, or to limit one, turn on Btrfs quotas on the worker. Kontiner does not do this itself, because quotas make snapshots slower:
+### Limit the size of a volume
 
-```sh
-sudo btrfs quota enable /var/lib/kontiner
-sudo btrfs qgroup limit 20G /var/lib/kontiner/volumes/notes-data/data   # "none" removes it
+Without a size, a volume can grow until the node's disk is full. Give it one where the Box lists it:
+
+```yaml
+spec:
+  members:
+    - { kind: Volume, name: notes-data, size: 10Gi }
 ```
 
-The worker then reports both to the master (`usage` in `GET /api/v1/volumes`), as of the last Btrfs commit, up to about 30 seconds ago. A write over the limit fails with "Disk quota exceeded". The limit belongs to this copy: after a move, set it again on the new node.
+- **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this. `kt describe box` warns from 85%, and `kt get vol` shows the size and the use.
+- **It can only grow.** An apply with a smaller size is refused. A rollback, or a manifest without a size, keeps the size. `size: none` removes it.
+- **Nothing restarts.** The worker applies a new size within seconds, and the size moves with the volume to another node.
+- **What counts** is all data that the volume refers to. Btrfs keeps a whole extent while a part of it is in use, so files with random writes, such as a database, can count for more than their size.
+- **It needs Btrfs quotas,** which make snapshots slower: about 9 times in our test, with writes that waited up to 3 seconds. So the worker turns them on only when the first volume or instance on it gets a limit. It never turns them off.
+- **Where it cannot be applied,** on a worker that is older or not on Btrfs, the volume has no limit, and `kt describe box` says so.
+
+The use is as of the last Btrfs commit, up to about 30 seconds ago (`usage` in `GET /api/v1/volumes`). To see it without setting a size, run `sudo btrfs quota enable /var/lib/kontiner` on the worker. A limit that you set by hand with `btrfs qgroup limit` stays until the volume gets a size, but it does not move with the volume.
 
 ## Run an image without a manifest
 
@@ -272,7 +282,7 @@ spec:
 - **Time limit.** A run that exceeds `activeDeadline` is stopped and recorded as `Failed`. There are no retries; the next run follows the schedule.
 - **History and logs.** Finished runs stay recorded, with their logs, until they exceed `history` per outcome (succeeded, failed). They reserve no CPU or memory. See them with `kt get cronjobs`, `kt get instances --box notes`, and `kt logs wk cleanup` or `kt logs ins ID`. A finished run shows its outcome as its phase, `Succeeded` or `Failed`. Remove one early with `kt delete instance ID`.
 - **Changes.** Changing a CronJob with `kt apply` applies to the next run; a run in progress is left to finish. A Workload rollout does not touch CronJob runs. Removing a CronJob from the Box stops its runs and deletes its history.
-- **Limits.** `job` is a Workload spec without `replicas`, `volumes`, `readiness`, `init`, `scaling`, `rollout`, and `progressDeadline`. Volumes are not supported yet because a volume may only have one writer. A CronJob must not have the same name as a Workload in the same Box. Runs use the Box network, so they can reach `WORKLOAD.BOX`.
+- **Limits.** `job` is a Workload spec without `replicas`, `volumes`, `readiness`, `liveness`, `init`, `scaling`, `rollout`, and `progressDeadline`. Volumes are not supported yet because a volume may only have one writer. A CronJob must not have the same name as a Workload in the same Box. Runs use the Box network, so they can reach `WORKLOAD.BOX`.
 
 ## 3. Apply
 
@@ -330,9 +340,27 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
 
 Only one operation per Box may run at a time. A second apply is rejected (code 5) until the first operation finishes or is cancelled with `kt operation abort OP_ID`. An apply with identical contents creates no new revision, but still creates an operation so the Box is converged. Every apply carries a random `Idempotency-Key`. Network failures are retried with the same key, so nothing is applied twice.
 
+### When an application hangs
+
+Two HTTP checks, both optional. A check passes when the application answers 2xx or 3xx within 2 seconds:
+
+```yaml
+spec:
+  readiness: { path: /ready, port: 3000 }   # may it get requests?
+  liveness: { path: /live, port: 3000 }     # does it still work at all?
+```
+
+- **`readiness`** is checked every 5 seconds for as long as the instance runs. After 3 failures in a row, within about 15 seconds, the instance gets no new requests through Services, Ingresses, and NodePorts. It keeps running, and gets requests again as soon as the check passes. `kt describe box` shows why it is not ready.
+- **`liveness`** is checked every 5 seconds too. After 6 failures in a row, about 30 to 40 seconds, the instance is stopped, with at most 10 seconds after SIGTERM, and replaced. If replacements keep failing, the pause between them grows ([repair](#how-a-rollout-works)).
+- **A slow start is not a failure.** Liveness counts only once the instance has been ready or, without a readiness check, once the liveness check has passed.
+- **Do not let liveness depend on other services.** If it asks the database, and the database is down, every application that needs it is restarted, which does not help. Let `readiness` do that, or neither.
+- **With one replica,** or when all fail at once, a failed readiness check means that nothing answers requests.
+
+Workers need this version for both.
+
 ### When a node is gone
 
-The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer.
+The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer. With most replicas on the lost node, some requests find none that works in those tries: with 3 of 4 there, 4% failed in a test, until the 30 seconds were over.
 
 After the same 30 seconds, the master replaces the instances without volumes on other nodes, as `kontiner:controller/repair`. No operator is needed, and the node is not fenced.
 
@@ -349,10 +377,10 @@ After the same 30 seconds, the master replaces the instances without volumes on 
 
 ### Limit a whole Box
 
-An operator can limit the CPU and memory that a Box may ask for:
+An operator can limit the CPU, memory, and storage that a Box may ask for:
 
 ```sh
-kt box limit shop --cpu 4 --memory 8Gi
+kt box limit shop --cpu 4 --memory 8Gi --storage 50Gi
 kt box limit shop                # show the limits, and what the Box needs
 kt box limit shop --cpu none     # remove one
 ```
@@ -363,7 +391,11 @@ kt box limit shop --cpu none     # remove one
 - **Setting a limit changes nothing that runs.** A limit below what the Box needs is refused.
 - **CPU limit by default.** In a Box with a CPU limit, a workload that sets none gets its request as its limit, once its manifest changes. Until then nothing slows it down, and `kt box limit` names it. Memory always has a limit: the request, unless `limits.memory` is set.
 
-Storage does not have such a limit yet.
+With a limit on storage:
+
+- **What counts:** the size of each volume, and what each instance may write outside its volumes, times the largest number of replicas.
+- **Files outside volumes** are limited to 1 GiB for each instance, on top of its image. Set `resources.limits.storage` in the workload for another value; this also works in a Box without a limit. A workload that runs already gets the default once its manifest changes, and `kt box limit` names it until then. On a worker that is older or not on Btrfs, these files are not limited; the worker writes that to its log.
+- **A volume without a size gets one.** The worker measures it first, which can take a while. Its size becomes what it holds and a fifth more, at least 1 GiB. If the volumes then need more than the limit, the limit is refused, and the message names their sizes.
 
 ## 4. Check the status
 

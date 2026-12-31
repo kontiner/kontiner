@@ -104,7 +104,7 @@ func (m *Master) finishRetiring(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	acked, _, err := m.ingressAck()
+	acked, err := m.ingressAck()
 	if err != nil {
 		return err
 	}

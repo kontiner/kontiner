@@ -294,7 +294,7 @@ func TestRestoreRefusesAgentsThatCannotHold(t *testing.T) {
 	if _, err := Restore(dir, bytes.NewReader(raw)); !errors.Is(err, ErrRestoreUnsafe) {
 		t.Fatalf("restore with an old agent: %v", err)
 	}
-	epoch, err := RestoreChecked(dir, StoreOptions{}, bytes.NewReader(raw), RestoreOptions{Force: true})
+	res, err := RestoreChecked(dir, StoreOptions{}, bytes.NewReader(raw), RestoreOptions{Force: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,41 @@ func TestRestoreRefusesAgentsThatCannotHold(t *testing.T) {
 	}
 	defer m.Close()
 	hs, err := m.RestoreHoldStatus()
-	if err != nil || !hs.Active || hs.Hold.Epoch != epoch {
+	if err != nil || !hs.Active || hs.Hold.Epoch != res.Epoch {
 		t.Errorf("hold after restore: %+v %v", hs, err)
+	}
+}
+
+// The agent stops everything on a fenced node and does not start the same
+// instance again. The one with a volume can run nowhere else, so it comes back
+// there, as a new instance, once the node takes placements.
+func TestVolumeWorkloadComesBackAfterUnfence(t *testing.T) {
+	l := newLab(t, node("a", 4000, "data"), node("b", 4000))
+	if op := l.until(l.applyDoc(statefulDoc("1")).ID, l.single); op.Phase != operation.Succeeded {
+		t.Fatalf("apply: %s %s", op.Phase, op.Reason)
+	}
+	old := l.live()["a"][0]
+	if _, err := l.m.FenceNode("a", l.now, "ops/alice"); err != nil {
+		t.Fatal(err)
+	}
+	l.halted[old.InstanceID] = true
+	l.steps(10 * time.Second)
+	if _, err := l.m.UnfenceNode("a", cluster.StopEvidence{Method: "stop", StoppedInstances: []string{old.InstanceID}, UnmountedVolumes: []string{"data"}}, "ops/alice"); err != nil {
+		t.Fatal(err)
+	}
+	l.steps(10 * time.Second)
+	if got := l.live()["a"]; len(got) != 1 || got[0].InstanceID != old.InstanceID {
+		t.Fatalf("while the node is cordoned: %+v", got)
+	}
+	if _, err := l.m.UncordonNode("a"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 30; i++ {
+		l.step()
+		l.single()
+	}
+	nodes, _, _ := l.m.nodeMap()
+	if got := l.live(); len(got["a"]) != 1 || len(got["b"]) != 0 || got["a"][0].InstanceID == old.InstanceID || !ready(got["a"][0], nodes) {
+		t.Fatalf("after uncordon: %+v", got)
 	}
 }

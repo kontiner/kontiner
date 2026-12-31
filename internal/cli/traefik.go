@@ -26,10 +26,10 @@ func runSetupTraefik(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprint(stderr, `Usage: kt setup traefik [--master-url https://HOST:PORT] [--http-port 80] [--https-port 443]
 
-Installs or upgrades the cluster's ingress controller: one Traefik, in the
-system Box "traefik", on the master's own worker (master-worker-node) when
-the cluster has one. It serves every Ingress of every Box on the HTTP and
-HTTPS ports of that worker's address; routes and certificates (the tlsRef
+Installs or upgrades the cluster's ingress controller: Traefik, in the system
+Box "traefik", on the master's own worker (master-worker-node) when the cluster
+has one, and on each node marked with kt node ingress. Each serves every
+Ingress of every Box on the HTTP and HTTPS ports of its node's address; routes and certificates (the tlsRef
 Secret's tls.crt and tls.key) follow the Ingress objects with no restart.
 Safe to re-run: the Traefik identity is kept, and an unchanged Box restarts
 nothing.
@@ -91,6 +91,11 @@ nothing.
 		if cert := traefik.FileContent(b, traefik.CertFile); validFor(cert) > renewBefore {
 			opts.CA, opts.Cert, opts.Key = traefik.FileContent(b, traefik.CAFile), cert, traefik.FileContent(b, traefik.KeyFile)
 		}
+		for _, w := range b.Workloads {
+			if w.Name == traefik.Workload {
+				opts.Replicas = w.Spec.Replicas // the master keeps the number
+			}
+		}
 		h, hs := traefik.HostPorts(b)
 		if opts.HTTPPort == 0 {
 			opts.HTTPPort = h
@@ -105,6 +110,10 @@ nothing.
 			return apiExit(err, stderr)
 		}
 		opts.CA, opts.Cert, opts.Key = creds.CA, creds.Certificate, creds.Key
+	}
+	nodes := ingressNodes(ctx, c)
+	if opts.Replicas == 0 {
+		opts.Replicas = len(nodes)
 	}
 	raw, err := traefik.Manifest(opts)
 	if err != nil {
@@ -130,39 +139,49 @@ nothing.
 	if code := waitFor(ctx, c, res.Result, *timeout, "text", stdout, stderr); code != deploy.ExitSucceeded {
 		return code
 	}
-	printTraefikAccess(ctx, c, opts, stdout)
+	printTraefikAccess(nodes, opts, stdout)
 	return 0
 }
 
-// printTraefikAccess tells where Ingress hosts must point: the worker that
-// runs Traefik.
-func printTraefikAccess(ctx context.Context, c *client.Client, opts traefik.Options, stdout io.Writer) {
+// ingressNodes are the addresses of the nodes for Traefik that can take it.
+func ingressNodes(ctx context.Context, c *client.Client) (out []string) {
+	var nodes struct {
+		Items []cluster.Node `json:"items"`
+	}
+	if c.JSON(ctx, "GET", "/api/v1/nodes", nil, &nodes) != nil {
+		return nil
+	}
+	for _, n := range nodes.Items {
+		if n.Address != "" && (n.SystemWorker || n.Name == cluster.SystemWorkerName || n.Ingress && n.Schedulable()) {
+			out = append(out, n.Address)
+		}
+	}
+	return out
+}
+
+// printTraefikAccess tells where Ingress hosts must point: the workers that
+// run Traefik.
+func printTraefikAccess(addrs []string, opts traefik.Options, stdout io.Writer) {
 	if opts.HTTPPort == 0 {
 		opts.HTTPPort = traefik.DefaultHTTPPort
 	}
 	if opts.HTTPSPort == 0 {
 		opts.HTTPSPort = traefik.DefaultHTTPSPort
 	}
-	var nodes struct {
-		Items []struct {
-			Name         string `json:"name"`
-			Address      string `json:"address"`
-			SystemWorker bool   `json:"systemWorker"`
-		} `json:"items"`
-	}
-	addr := "WORKER-ADDRESS"
-	if c.JSON(ctx, "GET", "/api/v1/nodes", nil, &nodes) == nil {
-		for _, n := range nodes.Items {
-			if n.Address != "" && (n.SystemWorker || n.Name == cluster.SystemWorkerName) {
-				addr = n.Address
-			}
-		}
+	if len(addrs) == 0 {
+		addrs = []string{"WORKER-ADDRESS"}
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "Traefik serves every Ingress:")
-	fmt.Fprintf(stdout, "  http://%s\n", net.JoinHostPort(addr, strconv.Itoa(opts.HTTPPort)))
-	fmt.Fprintf(stdout, "  https://%s\n", net.JoinHostPort(addr, strconv.Itoa(opts.HTTPSPort)))
-	fmt.Fprintln(stdout, "\nPoint each Ingress host's DNS at that address. A host whose tlsRef Secret")
+	for _, addr := range addrs {
+		fmt.Fprintf(stdout, "  http://%s\n", net.JoinHostPort(addr, strconv.Itoa(opts.HTTPPort)))
+		fmt.Fprintf(stdout, "  https://%s\n", net.JoinHostPort(addr, strconv.Itoa(opts.HTTPSPort)))
+	}
+	where := "that address"
+	if len(addrs) > 1 {
+		where = "those addresses, or at one that moves between the nodes"
+	}
+	fmt.Fprintf(stdout, "\nPoint each Ingress host's DNS at %s. A host whose tlsRef Secret\n", where)
 	fmt.Fprintln(stdout, "holds tls.crt and tls.key is served over HTTPS, and HTTP redirects there.")
 	fmt.Fprintln(stdout, "Routes: kt get ingresses")
 }

@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/savana-id/kontiner/internal/agent"
@@ -67,6 +70,26 @@ type executors struct {
 	// Volumes and Snap back move cleanup in connected mode.
 	Volumes *volume.Store
 	Snap    volume.Snapshotter
+	images  *sync.RWMutex // see executor.Config.ImageUse
+}
+
+// Clean frees disk space: images that no instance uses and that can be pulled
+// again, and the logs of instances that are gone for an hour.
+func (x *executors) Clean(log io.Writer) {
+	if !x.images.TryLock() {
+		return // an instance is being made; the next round is soon
+	}
+	used := x.Work.Images()
+	maps.Copy(used, x.Bootstrap.Images())
+	res, err := x.Import.Cache.Prune(used, time.Hour, time.Now())
+	x.images.Unlock()
+	logs, lerr := x.Work.CleanLogs(time.Hour, time.Now())
+	if err := errors.Join(err, lerr); err != nil {
+		fmt.Fprintf(log, "worker: free disk space: %v\n", err)
+	}
+	if n := len(res.Removed) + len(res.Partial); n > 0 || logs > 0 {
+		fmt.Fprintf(log, "worker: low on disk space: removed %d unused image(s), %d MiB, and the logs of %d old instance(s)\n", n, res.FreedBytes>>20, logs)
+	}
 }
 
 // newExecutor builds the workload executor (see newExecutors).
@@ -142,6 +165,10 @@ func newExecutors(ctx context.Context, o executorOptions) (*executors, error) {
 		Node:     o.Node,
 		UserNS:   idmap,
 		Log:      o.Log,
+		ImageUse: &sync.RWMutex{},
+	}
+	if onBtrfs(l.Instances) {
+		cfg.RootFS.Limiter = &volume.Quotas{Log: o.Log}
 	}
 	if o.Material != nil {
 		cfg.Material = o.Material
@@ -160,7 +187,7 @@ func newExecutors(ctx context.Context, o executorOptions) (*executors, error) {
 		snap = volume.BtrfsSnapshotter{BtrfsSubvolumer: bs}
 	}
 	ex := &executors{Work: executor.New(cfg), Bootstrap: executor.New(boot), Import: image.Importer{Cache: cache, Shift: shift},
-		Volumes: &vols, Snap: snap}
+		Volumes: &vols, Snap: snap, images: cfg.ImageUse}
 	for _, e := range []*executor.Executor{ex.Work, ex.Bootstrap} {
 		if err := e.Recover(ctx); err != nil {
 			// Reported per instance as well; the agent keeps going so the

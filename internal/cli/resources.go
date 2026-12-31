@@ -13,6 +13,7 @@ import (
 
 	"github.com/savana-id/kontiner/internal/deploy"
 	"github.com/savana-id/kontiner/internal/manifest"
+	"github.com/savana-id/kontiner/internal/master"
 	"github.com/savana-id/kontiner/sdk"
 )
 
@@ -83,7 +84,7 @@ var kinds = []kind{
 			}
 			return field("status")(m)
 		}}, {"BOX", field("box")}, {"NODES", field("nodes")}, {"OWNER", field("owner")},
-		{"GENERATION", field("generation")}, {"USED BY", field("usedBy")},
+		{"GENERATION", field("generation")}, {"SIZE", volumeSize}, {"USED", volumeUsed}, {"USED BY", field("usedBy")},
 	}},
 	{name: "cronjobs", aliases: []string{"cronjob", "cj", "cron"}, title: "CronJob", bundle: "cronJobs", path: "/api/v1/cronjobs", columns: []column{
 		{"BOX", field("box")}, {"NAME", field("name")}, {"SCHEDULE", func(m map[string]any) string {
@@ -530,4 +531,25 @@ func runGetObjects(name string, args []string, guessed bool, stdout, stderr io.W
 	}
 	_ = tw.Flush()
 	return 0
+}
+
+func volumeSize(m map[string]any) string {
+	if n, ok := m["sizeBytes"].(float64); ok {
+		return master.MemText(int64(n))
+	}
+	return ""
+}
+
+// volumeUsed is empty when nothing counts what the volume holds.
+func volumeUsed(m map[string]any) string {
+	usage, _ := m["usage"].(map[string]any)
+	n, ok := usage["usedBytes"].(float64)
+	if !ok {
+		return ""
+	}
+	s := master.ApproxBytes(int64(n))
+	if size, ok := m["sizeBytes"].(float64); ok && size > 0 {
+		s += fmt.Sprintf(" (%d%%)", int64(n*100/size))
+	}
+	return s
 }

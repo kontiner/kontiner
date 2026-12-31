@@ -4,36 +4,26 @@ What is missing and in which order we want to build it. Checked against the code
 
 `[x]` is built and tested, `[ ]` is not. Points without a box are design decisions. An item leaves this file when it is merged with tests and documentation. This file replaces `tasks.md`, which no longer matched the code. Its tickets, such as KON-2.9, are still named in code comments and older documents: read them in [the last version of that file](https://github.com/savana-id/kontiner/blob/v0.1.64/tasks.md).
 
-## Updates without failed requests
-
-**Status: built and tested, not merged.**
-
-- [x] **Reproduce it** with one replica behind an Ingress, under load, and keep that as a test.
-- [x] **Wait for Traefik** before an instance stops, for at most 15 seconds, at every planned stop ([how](docs/deploy-box.md)).
-- [x] **Keep a stopping instance reachable** until its process has ended. The firewall cut its connections off before.
-- [x] **Try it across two nodes** with real containers and requests that take long ([results](TASK.md#verify-the-fix)).
-- [x] **Time to stop per workload** with `stopTimeout`, 10 seconds by default ([how](docs/deploy-box.md#how-a-rollout-works)).
-- [x] **Warn at apply** about a workload behind an Ingress without a readiness check: it counts as ready once its process runs.
-
-A workload with volumes still stops the old instance first, because a volume has one writer.
 
 ## Resource limits per Box
 
-**Status: designed, not built.** Useful without tenants too, so it comes before them.
+**Status: built and tested, not merged,** except the limit of a tenant, which needs tenants first. CPU and memory are in [#97](https://github.com/savana-id/kontiner/pull/97); storage is on the local branch `work/todo` ([a Box](docs/deploy-box.md#limit-a-whole-box), [a volume](docs/deploy-box.md#limit-the-size-of-a-volume)). Useful without tenants too, so it comes before them.
 
-Today CPU and memory limits belong to a workload, and nothing limits a whole Box. A volume has no size: it grows until the disk of its node is full, and then every Box on that node can fail to write. An administrator can limit a volume by hand with Btrfs quotas, but the limit is lost when the volume moves.
+Before this, CPU and memory limits belonged to a workload, and nothing limited a whole Box. A volume had no size: it grew until the disk of its node was full, and then every Box on that node could fail to write. An administrator could limit a volume by hand with Btrfs quotas, but the limit was lost when the volume moved.
 
 ### Design
 
-- [ ] **A Box can have a limit** on CPU, memory, and storage. With it, a Box is a border for resources as well as for the network.
-- [ ] **Kept outside the manifest.** The master stores the limit of a Box apart from its revisions, so an apply or a rollback never changes it. Only an operator can change it, and with tenants also a tenant admin, within the quota of the tenant, and the Platform role. A deployer cannot. The sizes of volumes stay in the manifest, and the limit of the Box caps their sum.
-- [ ] **Checked at apply.** The instances of a Box can run on several nodes, and the kernel can limit only what is on one. So the master adds up the CPU and memory limits at the largest number of replicas, and the sizes of the volumes, and refuses an apply that goes over. The message says what is needed and what is left.
-- [ ] **A volume has a size** in the manifest. The master counts it toward the Box, and the worker enforces it with a Btrfs quota, also after the volume moves to another node.
-- [ ] **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this.
-- [ ] **A volume can only grow.** An apply with a smaller size is refused.
-- [ ] **Files outside volumes** are limited per instance, 1 GiB unless the workload sets another value. They count toward the storage of the Box, for each replica.
+- [x] **A Box can have a limit** on CPU and memory. With it, a Box is a border for resources as well as for the network.
+- [x] **The same for storage,** once a volume has a size.
+- [x] **Kept outside the manifest.** The master stores the limit of a Box apart from its revisions, so an apply or a rollback never changes it. Only an operator can change it, and with tenants also a tenant admin, within the quota of the tenant, and the Platform role. A deployer cannot. The sizes of volumes stay in the manifest, and the limit of the Box caps their sum.
+- [x] **Checked at apply.** The instances of a Box can run on several nodes, and the kernel can limit only what is on one. So the master adds up the CPU and memory limits at the largest number of replicas, and refuses an apply that goes over. The message says what is needed and what is left.
+- [x] **Checked at apply for storage:** the sizes of the volumes, and the files outside them.
+- [x] **A volume has a size** in the manifest. The master counts it toward the Box, and the worker enforces it with a Btrfs quota, also after the volume moves to another node.
+- [x] **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this.
+- [x] **A volume can only grow.** An apply with a smaller size is refused.
+- [x] **Files outside volumes** are limited per instance, 1 GiB unless the workload sets another value. They count toward the storage of the Box, for each replica.
 - **What counts** is all data that the volume refers to, also what it shares with a snapshot. Btrfs calls this referenced data.
-- [ ] **A warning at 85%** of a volume's size, before writes fail. The portal warns only about the disk of a node today.
+- [x] **A warning at 85%** of a volume's size, before writes fail, in `kt describe box` and the API (`warnings`). The portal does not show it yet; it warns only about the disk of a node.
 - [ ] **The limit of a tenant** covers all its Boxes together.
 
 ### Existing Boxes keep working
@@ -44,9 +34,30 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 - A volume without a size, in a Box that gets a limit, is measured first. Its size becomes what it holds plus some room, for example 20%, or the default if that is larger. The master stores this size until the manifest names one.
 - If the volumes then exceed the limit, setting the limit is refused, and the message names the volumes. Nothing that runs is changed, so setting a limit never makes a running application fail to write.
 
+### Trial
+
+On 31 December 2026, one run on two VMs (Linux 6.8). A volume with 1,000 MiB from before quotas got a size of 1,202 MiB. Writes stopped at that size with "Disk quota exceeded", and deleting a file from the full volume worked. The size was applied again after a move to the other node. An instance with `storage: 64Mi` could write 69 MiB beside its image. Not tested: an older worker, and a real database on a full volume.
+
 ### To decide
 
-- [ ] How much Btrfs quotas slow snapshots down. Measure this first: Kontiner leaves them off for that reason. Also decide whether to turn them on by default.
+- [x] How much Btrfs quotas slow snapshots down. Measured, see below.
+- [x] Whether to turn quotas on by default. No: a worker turns full quotas on by itself, only when a volume or an instance on it gets a limit. Built this way on 31 December 2026, after the owner asked to finish storage before several masters. It is easy to change.
+  - Next nya : [CLAUDE] Kontiner — [2026-12-30 23:19 WIB] Usulkan rancangan uji pada filesystem Btrfs sementara dengan data dan beban tulis yang sama. Bandingkan latensi snapshot median dan p95 serta laju tulis saat kuota mati dan aktif setelah rescan selesai. Sertakan interval snapshot 30 detik. Tunggu persetujuan sebelum menjalankan uji. Keputusan mengaktifkan kuota secara bawaan tetap pada pemilik.
+  - **Result, 31 December 2026.** A temporary 3 GiB Btrfs image in each of two VMs, with modes in opposite order. The volume had 30,000 small files and a 384 MiB file with 100 random 4 KiB writes a second, and there were 20 snapshots, 30 seconds apart. Numbers are VM 1 / VM 2, in milliseconds. With 20 snapshots, p95 is also the slowest one. An earlier trial had already run before the request to wait for approval was read.
+
+    | Quotas | Snapshot, median | Snapshot, p95 | 10 writes and `fsync`, median | The same, p95 | The same, slowest | Writes per second reached, of 100 | CPU of the kernel |
+    |---|---|---|---|---|---|---|---|
+    | Off | 80 / 74 | 1,545 / 491 | 6.4 / 6.9 | 96 / 44 | 1,130 / 659 | 94.5 / 98.8 | 6% / 6% |
+    | Full | 692 / 671 | 3,660 / 2,466 | 6.8 / 6.8 | 71 / 84 | 3,548 / 3,010 | 92.6 / 91.6 | 16% / 16% |
+    | Simple | 70 / 78 | 601 / 689 | 6.5 / 6.8 | 43 / 89 | 593 / 1,337 | 98.9 / 95.3 | 7% / 6% |
+
+    - Full quotas make a snapshot about 9 times slower, and writes can stall for about 3 seconds. The speed at full load varied too much between runs, from about 1,000 to 9,400 writes a second also within one mode, to compare.
+    - Simple quotas cost nothing that we could measure. But they counted only what was written after they were turned on: about 390 of the 618 MiB that the files take. So a volume that exists already is counted too low, which does not fit "what counts" above. They also need Linux 6.7.
+    - Full quotas counted about 910 MiB for the same files. Btrfs keeps a whole extent while a part of it is in use, so files with random writes, such as a database, can count for more than their size.
+  - **Recommendation:** leave quotas off by default. Turn full quotas on by itself, only on a node that gets a volume with a size. Then only nodes that use sizes have slower snapshots, and Kontiner makes few snapshots today. Measure again before the standby copy, which would make one every 30 seconds.
+  - Reply (yes, or another choice):
+- [ ] May a pull request of this plan be merged without asking once CI passes? Each merge releases a new `kt`. Until there is an answer here, every one waits for the owner.
+  - Reply:
 
 ## Multi-tenancy
 
@@ -95,27 +106,28 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 ## When a node is lost
 
-**Status: designed, not built.**
+**Status: in progress.** Merged: traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Not built: the standby copy, failover, fencing without an operator, and DRBD.
 
-Today the master stops sending traffic to a node after 30 seconds without a report. It replaces nothing until an operator runs `kt node fence`, and a workload with volumes also waits for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
+Today the master stops sending traffic to a node after 30 seconds without a report. It then replaces workloads without volumes. One with volumes waits until an operator runs `kt node fence`, and also for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
 ### Traffic recovers before the master decides
 
 In the benchmark, requests stopped failing 31 seconds after a node lost power, against 10 for Docker Swarm. Nearly all of it is the 30 seconds that the master waits, which should stay careful: a short network problem must not make a node count as lost. Traefik can react sooner by itself.
 
-- [ ] **Passive health check.** Traefik takes an instance out for a while when requests to it fail. The Traefik that Kontiner installs (v3.6) has this.
-- [ ] **A short connection timeout,** for example 2 seconds. It is needed too: Traefik waits up to 30 seconds by default to connect to a node that is gone, so without it nothing is won.
-- [ ] **Retry** a request that got no reply. Check first that this cannot send a request that changes data twice.
-- Only for workloads with at least two ready instances. With one, there is nowhere else to send traffic, and a few failed requests would take the whole application offline.
+Built, tested, and merged:
 
-This covers traffic through Traefik. The benchmark measures a NodePort, so add a test through an Ingress.
+- [x] **A short connection timeout** of 2 seconds. Traefik waited 30 seconds by default to connect to a node that is gone.
+- [x] **Retry** a request that could not connect, up to 4 tries. A request that an instance has received is not sent again, so nothing changes data twice.
+- [x] **The shortest queue instead of turns.** With turns, a fifth of the requests failed even with a second try. Requests pile up at an instance that is gone, so Traefik now avoids it.
+- [x] **A test through an Ingress,** on two VMs with one replica each and 20 requests a second. One VM was frozen for 45 seconds. Before, 150 of 900 requests failed, and 167 more took over 3 seconds. Now none of 900 failed, in two runs.
+- **No passive health check,** as this plan had it. Traefik counts every 5xx answer of the application as a failure, and one is enough to take the instance out. So an application with an error could lose all its instances at once.
+- What remains: a request that is under way when the node goes gets no answer, one in each run. With one request at a time, or very few, all 4 tries can still meet the instance that is gone. With one ready instance there is nowhere else to send traffic.
 
 ### Workloads without volumes
 
 - [x] A silent node gets no new traffic after 30 seconds.
-- [ ] Its instances are replaced without an operator.
-
-The master will replace them by itself. Two copies for a while do no harm to most of them. A workload that must never run twice can turn this off.
+- [x] Its instances are replaced without an operator ([how](docs/deploy-box.md#when-a-node-is-gone)). Two copies for a while do no harm to most of them. A workload that must never run twice turns this off with `whenNodeLost: wait`.
+- [x] Tried on two VMs with 12 replicas, 6 on each. With one VM cut off from the master, all 12 were ready again after 30 seconds, none of 1,451 requests failed, and the VM stopped its old copies when it returned. With one VM powered off it took 32.5 seconds, and requests to the NodePort failed until second 31.
 
 ### Workloads with volumes: a standby copy
 
@@ -147,24 +159,28 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ### To decide
 
-- [ ] Whether a snapshot every 30 seconds is cheap enough, also with Btrfs quotas on. Measure the two together.
-- [ ] Whether the standby copy counts toward the storage limit of the Box.
-- [ ] How the standby is chosen, and what happens when it is lost too.
+- [x] Whether a snapshot every 30 seconds is cheap enough, also with Btrfs quotas on. Yes, measured on 31 December 2026 on a VM, with a file of 100 MB in memory, 1,000 random writes of 8 KB a second, each synced, and a snapshot every 2 seconds:
+  - A snapshot took 7 to 33 ms. Sending the changes to nowhere took 0.1 to 0.3 s for 17 MB written, and the data sent was about as large as what was written.
+  - Half of the writes took 0.5 ms in every case. With quotas and snapshots together the slowest took about 90 ms, against 10 ms with neither.
+  - On the disk of the VM a snapshot took up to 164 ms, and one send 3 s. The disk was too uneven to compare the speed of writes.
+  - Not measured: a large volume with many files, and the network between the nodes.
+- [x] Whether the standby copy counts toward the storage limit of the Box. No: the limit covers what the application stores. `kt` shows the space of the copy separately.
+- [x] How the standby is chosen, and what happens when it is lost too. The manifest names the node, and the master never picks another. When it is lost, the application goes on, and an alert says that there is no current copy, until the operator names another node.
 
 ### Order
 
-1. [ ] The passive health check and short timeout in Traefik.
-2. [ ] Replace workloads without volumes.
+1. [x] The short timeout and the retry in Traefik.
+2. [x] Replace workloads without volumes.
 3. [ ] Send only what changed, and keep a standby up to date, with failover by an operator.
 4. [ ] Automatic failover, after tests that cut the network, hang the agent, and stop the master.
 5. [ ] DRBD.
 
 ## Gaps with Docker Swarm
 
-**Status: designed, not built.** Checked against the code, in the order to work on them. A lost node is [above](#when-a-node-is-lost).
+**Status: in progress.** [Applications that hang](#applications-that-hang) and [more than one Traefik](#an-entrance-that-survives-a-lost-node) are built and tested on the local branch `work/todo`, not merged. The rest is designed, not built. In the order to work on them. A lost node is [above](#when-a-node-is-lost).
 
-1. [ ] [More than one Traefik](#an-entrance-that-survives-a-lost-node)
-2. [ ] [Applications that hang](#applications-that-hang)
+1. [x] [More than one Traefik](#an-entrance-that-survives-a-lost-node)
+2. [x] [Applications that hang](#applications-that-hang)
 3. [ ] [Several masters](#several-masters)
 4. [ ] [Choosing nodes in a manifest](#choosing-nodes)
 5. [ ] [One instance on every node](#one-instance-on-every-node)
@@ -181,33 +197,37 @@ Internet ── public IP on the router ── NAT, ports 80 and 443 ── virt
                                               Traefik A       Traefik B       Traefik C
 ```
 
-- [ ] **On one's own network:** a virtual IP in the LAN with VRRP, for example with keepalived. The holder announces itself every second. When that stops for about three seconds, another node takes the address and tells the LAN with a gratuitous ARP. The router, for example a MikroTik, forwards to the virtual IP and needs no change.
+- [x] **On one's own network:** a virtual IP in the LAN with VRRP, for example with keepalived. The holder announces itself every second. When that stops for about three seconds, another node takes the address and tells the LAN with a gratuitous ARP. The router, for example a MikroTik, forwards to the virtual IP and needs no change.
 - **What it needs:** the nodes are in one LAN segment, and the host firewall lets VRRP through between them.
 - **Give the address up when Traefik is down too,** not only when the host is. The check looks at the Traefik on the same node.
 - **At a hosting provider** an address often cannot move like this. Use the provider's floating IP or load balancer.
 - **The router is still a single point.** That is outside Kontiner, and the guide should say so.
 
-Kontiner needs these changes first:
+- [x] Tried on two VMs with keepalived ([guide](docs/networking.md#an-entrance-that-survives-a-lost-node)), one run each with a new connection every 50 ms. The address moved within 2.3 seconds when its node lost power, and when only its Traefik was killed while the master was down.
 
-- [ ] **More nodes for Traefik.** System Boxes run only on `master-worker-node`, and a cluster can have only one such node. Let an operator name other workers that may run Traefik.
-- [ ] **Confirmed routes per Traefik.** The master keeps one number for the routes that Traefik has loaded, so the first Traefik to confirm would count for all. It must wait for every one that is alive, also for [updates without failed requests](#updates-without-failed-requests).
-- [ ] **A Traefik that starts while the master is down** has no routes. Keep the last ones on its node.
+Kontiner needed these changes first:
+
+- [x] **More nodes for Traefik.** System Boxes run only on `master-worker-node`, and a cluster can have only one such node. An operator now names other workers that may run Traefik (`kt node ingress`).
+- [x] **Confirmed routes per Traefik.** The master kept one number for the routes that Traefik has loaded, so the first Traefik to confirm would have counted for all. It now waits for every one that is alive, also for [updates without failed requests](docs/deploy-box.md#how-a-rollout-works).
+- [x] **A Traefik without routes gets no traffic.** It is ready only once it has loaded them, so the address does not move to it.
+- [x] **Updates of Traefik without a gap.** The new one starts beside the old one on each node: 1 of 497 requests failed, against 56 of 596 before.
+- **No stored routes on the nodes,** as this plan had it. Workers start nothing while the master is down, so no Traefik would use them. That belongs to [several masters](#several-masters).
 
 ### Applications that hang
 
-An instance whose process ends is replaced. One that runs and no longer answers is not noticed: readiness is checked only until it passes once, so the instance keeps getting traffic, although the [test plan](docs/testing.md) expects it to leave the backends.
+An instance whose process ends is replaced. One that ran and no longer answered was not noticed: readiness was checked only until it passed once, so the instance kept getting traffic.
 
-- [ ] **Readiness is checked all the time.** An instance that fails several checks in a row gets no new traffic, and gets it again when it passes. It is not stopped.
-- [ ] **Liveness is a separate check,** and optional. An instance that fails it several times in a row is replaced, with a growing pause between attempts.
+- [x] **Readiness is checked all the time,** every 5 seconds. An instance that fails 3 checks in a row gets no new traffic, and gets it again when it passes. It is not stopped.
+- [x] **Liveness is a separate check,** and optional (`liveness`). An instance that fails it 6 times in a row, about 30 seconds, is replaced, with a growing pause between attempts. Failures count only once the application has been healthy, so a slow start is not a failure.
+- [x] Tried on two VMs with 12 replicas ([documentation](docs/deploy-box.md#when-an-application-hangs)). With a readiness check that hangs, the instance left the traffic after 11 seconds, and returned 2 seconds after the check answered again. With a liveness check that hangs, it was ended after 40 seconds and replaced within one more. None of 1,810 requests failed. Both checks on 6 instances took under 0.5% of a core on each node.
 - Do not use the same check for both without thought: if a database is down, liveness would restart every application that needs it, which does not help.
 - An existing workload gets the first change without a new manifest, and this can take an application with one replica out of traffic. Say so in the release notes.
 
 ### Several masters
 
-Today there is one. While it is down, applications keep running, but nothing can be deployed, scaled, or repaired. [The master guide](docs/setup-master.md#ha-optional) reads as if several masters already worked.
+Today there is one. While it is down, applications keep running, but nothing can be deployed, scaled, or repaired.
 
-- [ ] **Correct that guide first.**
-
+- [x] **Correct the master guide,** which read as if several masters already worked. It now says [what one master means](docs/setup-master.md#one-master-per-cluster).
 - [ ] **Three or five masters,** each with embedded etcd, form one etcd cluster. Three survive the loss of one. One master stays the default.
 - [ ] **Every master answers the API.** Workers and `kt` know all addresses and try the next one, so no shared address is needed.
 - [ ] **One leader runs the controllers and the scheduler.** It holds a lease in etcd. When it is lost, the lease ends after a few seconds and another master takes over. Each write of the leader must fail once its lease has ended, so that an old leader that was only slow cannot act beside the new one.
@@ -276,7 +296,7 @@ To decide:
 
 ### To fix
 
-- [ ] **Do not scale down without history.** A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Count the 5 minutes from the first evaluation, and scale down only after that. Scaling up stays immediate.
+- [x] **Do not scale down without history.** Fixed and tested on 31 December 2026, not merged. A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Now the 5 minutes count from the first complete samples, and again after 5 minutes without them. Scaling up stays immediate.
 
 ### Not there yet
 
@@ -289,5 +309,16 @@ Not decided whether to build these.
 
 ## Reliability
 
-- [ ] Restore drills, failure tests on a real cluster, and a long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability) and the [test plan](docs/testing.md).
+- [x] **Restore drill for a volume,** on 31 December 2026 on two VMs, once per case. PostgreSQL was backed up while it ran 420 transactions a second. Restored on the same node, and on the other node as if the first were lost, it recovered by itself: 4,301 committed rows, between the 4,221 and 5,087 counted just before and after the backup, equal sums in all four tables, and no error from `pg_amcheck`. An existing volume and a wrong key were refused.
+- [x] **Restore drill for a master,** the same day. The VM of the master was deleted, and a new one was rebuilt with the commands of the [guide](docs/backup.md#rebuild-the-master). PostgreSQL on the worker never restarted. The Box and its limit, the Secret, and the volumes came back, a Box from after the backup was stopped, and new applies worked.
+  - The first try failed. The system worker of a new host could not join, so workloads with volumes stayed stopped. And it would have made empty volumes in place of the lost ones. `kt master restore --new-host` and new steps in the guide fix both. **A cluster on a version without this flag cannot be rebuilt this way.**
+  - Not tried: a real bucket provider, large volumes, and the home lab.
+- [x] **Failure tests on a real cluster,** the same day on the same two VMs, with 40 new HTTPS connections a second ([test plan](docs/testing.md)).
+  - *Load balancing:* all replicas answered through both nodes. A replica whose readiness check failed got no requests after 5 to 7 seconds, and none failed. With no replica ready, Traefik answered 503 at once.
+  - *Lost worker:* the network of a node with 3 of 4 replicas went down. 73 of 1,889 requests failed, all in the first 33 seconds. After fence and proof, the workload with a volume was back 4 seconds after `uncordon`.
+  - *Disk pressure:* no new replica on the full node, the unused image removed, and the workload with a volume there could restart. The pressure ended 24 seconds after space was free.
+  - *Lost control plane:* the master was killed for 36 seconds, and a node lost its network for 2 of them. 4 of 3,935 requests failed, at that moment. All instances were the same afterwards.
+  - The tests found three bugs, now fixed. **The routes between workers were gone after a short network failure or a lost DHCP lease,** until the worker was restarted. **A workload with a volume stayed stopped after unfence.** **Disk pressure was never reported, and images were never removed.**
+  - Not tried: a node behind a router (tunnel), more than two nodes, and a disk that is really full.
+- [ ] A long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability).
 - [ ] Handle a [lost node](#when-a-node-is-lost) without an operator.

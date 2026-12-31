@@ -210,6 +210,13 @@ func TestDiskPressure(t *testing.T) {
 	if c := count(res.Placements); c["w1"] != 0 {
 		t.Errorf("placed on pressured worker: %v", c)
 	}
+	// A workload whose volume is there already may start: it can run nowhere else.
+	pinned := web
+	pinned.RequiredVolumes = []string{"db-data"}
+	held := cluster.Node{Name: "w1", Arch: "amd64", Allocatable: cluster.Resources{CPUMillis: 4000, MemBytes: 8 * gib}, DiskPressure: true, Volumes: []string{"db-data"}}
+	if ok, why := scheduler.Fit(held, pinned); !ok {
+		t.Errorf("volume on the pressured worker: %s", why)
+	}
 	// No move staging: a stateful resize that must move avoids w1.
 	ns := nodes(t, reg)
 	for i := range ns {
@@ -232,6 +239,7 @@ func TestDiskPressure(t *testing.T) {
 		d := image.Digest{Algorithm: "sha256", Hex: strings.Repeat(hex, 64)}
 		st, _ := cache.Stage()
 		os.WriteFile(filepath.Join(st.RootfsDir(), "layer"), make([]byte, 4096), 0o600)
+		st.MarkPulled()
 		st.Commit(d)
 		return d
 	}

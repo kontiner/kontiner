@@ -352,7 +352,7 @@ conntrack -L -p tcp --dport 30080        # entries of one NodePort (conntrack-to
 
 ## 8. Traefik and its host ports
 
-Traefik runs as an instance like any other (`10.88.0.3` on `master-worker-node`). Its host ports 80 and 443 are opened only on that worker, by the same proxy, which sends a PROXY protocol header first so Traefik sees the real client address. From Traefik to an application, the firewall rules on `ingress_src`/`ingress_dst` allow exactly the IP:port of Ingress backends and nothing else of their Boxes.
+Traefik runs as an instance like any other (`10.88.0.3` on `master-worker-node`). Its host ports 80 and 443 are opened only on a worker that runs it, and lead only to the Traefik on that worker. The same proxy opens them, which sends a PROXY protocol header first so Traefik sees the real client address. From Traefik to an application, the firewall rules on `ingress_src`/`ingress_dst` allow exactly the IP:port of Ingress backends and nothing else of their Boxes.
 
 ## Packet walks
 

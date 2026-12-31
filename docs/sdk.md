@@ -107,7 +107,7 @@ res, err = c.PatchWorkload(ctx, "shop", "web", map[string]any{
 }, sdk.PatchOptions{IfRevision: 7})
 ```
 
-- **Instances are replaced gradually** when the change affects what runs in an instance: image, env, files, user, resources, volumes, readiness, init, `stopTimeout`, `whenNodeLost`. Replacement follows the workload's rollout policy (default: one extra instance at a time, ready instances never below replicas).
+- **Instances are replaced gradually** when the change affects what runs in an instance: image, env, files, user, resources, volumes, readiness, liveness, init, `stopTimeout`, `whenNodeLost`. Replacement follows the workload's rollout policy (default: one extra instance at a time, ready instances never below replicas).
 - **Replicas restart nothing**: it only adds or stops instances. The same goes for `scaling`, `rollout`, and `progressDeadline`.
 - **No change** (`Changed == false`): no new revision and nothing restarts.
 - **Concurrent changes.** `IfRevision` makes the change fail (`ErrPrecondition`) if the Box has moved to another revision. `SetEnv` and `UnsetEnv` use it automatically so variables changed by someone else are not overwritten; retry the call if it fails.
@@ -279,7 +279,7 @@ code, err := s.Wait()
 
 `Volume.Usage` has what a volume uses and its own limit, where the worker's Btrfs has quotas on ([Volumes](deploy-box.md#1-volumes)). It is `nil` when that is not known. `Unlimited` says that the volume has no limit of its own; the free space of its node still ends it, which is `Node.FreeDiskBytes`.
 
-`CreateVolume` asks a node to create an empty volume, before a Box uses it. It returns at once: `ListVolumes` shows `Creating` until the node has reported it. The master does not look at whether the node is up or has room, and a volume has no size ([Volumes](deploy-box.md#1-volumes)).
+`CreateVolume` asks a node to create an empty volume, before a Box uses it. It returns at once: `ListVolumes` shows `Creating` until the node has reported it. The master does not look at whether the node is up or has room. The volume has no size until a Box gives it one, which `Volume.SizeBytes` then has ([Volumes](deploy-box.md#1-volumes)).
 
 The master's optional public listener serves only `ListBoxes` and `ListNodes` of these.
 

@@ -44,7 +44,9 @@ type IngressConfig struct {
 	Routes     []IngressRoute `json:"routes"`
 }
 
-const ingressConfigKey, ingressAckKey = "ingress/config", "ingress/ack"
+// ingressAckKey is where earlier versions kept one confirmation for the whole
+// cluster; ingressAcksKey has one for each node.
+const ingressConfigKey, ingressAckKey, ingressAcksKey = "ingress/config", "ingress/ack", "ingress/acks"
 
 func endpointAddr(n cluster.Node, port int) string {
 	host := n.Address
@@ -175,9 +177,18 @@ func (m *Master) IngressConfig() (IngressConfig, error) {
 // the master never issued.
 var ErrFutureGeneration = errors.New("master: acknowledged ingress generation was never issued")
 
-// AckIngress records that the ingress controller applied generation gen.
-// Acknowledgements only move forward.
-func (m *Master) AckIngress(gen uint64) (uint64, error) {
+// loadedRoutes is the newest generation that the ingress controller of a node
+// confirmed. Instance is empty when its agent is too old to say which one.
+type loadedRoutes struct {
+	Instance   string `json:"instance,omitempty"`
+	Generation uint64 `json:"generation"`
+}
+
+// AckIngress records that instance, the ingress controller on node, applied
+// generation gen, and returns what every one of them has applied (see
+// ingressAck). An instance's own only moves forward; a new instance starts
+// again, since it has no routes at first.
+func (m *Master) AckIngress(node, instance string, gen uint64) (uint64, error) {
 	c, _, err := m.ingressConfig()
 	if err != nil {
 		return 0, err
@@ -186,34 +197,94 @@ func (m *Master) AckIngress(gen uint64) (uint64, error) {
 		return 0, ErrFutureGeneration
 	}
 	for {
-		cur, rev, err := m.ingressAck()
+		acks, rev, err := m.ingressAcks()
 		if err != nil {
 			return 0, err
 		}
-		if gen <= cur {
-			return cur, nil
+		if cur, ok := acks[node]; ok && cur.Instance == instance && gen <= cur.Generation {
+			break
 		}
-		_, err = m.KV.Put(ingressAckKey, []byte(strconv.FormatUint(gen, 10)), rev)
+		acks[node] = loadedRoutes{Instance: instance, Generation: gen}
+		raw, err := json.Marshal(acks)
+		if err != nil {
+			return 0, err
+		}
+		_, err = m.KV.Put(ingressAcksKey, raw, rev)
 		if errors.Is(err, store.ErrConflict) {
 			continue
 		}
-		if err == nil {
-			m.notifyAll() // rollouts wait for it
+		if err != nil {
+			return 0, err
 		}
-		return gen, err
+		m.notifyAll() // rollouts wait for it
+		break
 	}
+	return m.ingressAck()
 }
 
-func (m *Master) ingressAck() (uint64, int64, error) {
-	it, err := m.KV.Get(ingressAckKey)
+// ingressAcks are the confirmations by node.
+func (m *Master) ingressAcks() (map[string]loadedRoutes, int64, error) {
+	acks := map[string]loadedRoutes{}
+	it, err := m.KV.Get(ingressAcksKey)
 	if errors.Is(err, store.ErrNotFound) {
-		return 0, 0, nil
+		return acks, 0, nil
 	}
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
 	}
-	n, err := strconv.ParseUint(string(it.Value), 10, 64)
-	return n, it.Revision, err
+	return acks, it.Revision, json.Unmarshal(it.Value, &acks)
+}
+
+// ingressAck is the generation that every ingress controller in use has
+// applied: those that are ready, on nodes that report. While there is none, it
+// is the newest one that was ever confirmed, so newer routes wait for one.
+func (m *Master) ingressAck() (uint64, error) {
+	acks, _, err := m.ingressAcks()
+	if err != nil {
+		return 0, err
+	}
+	// An earlier version kept one number, for its only ingress controller. It
+	// holds for a node until that confirms anew.
+	var before uint64
+	switch it, err := m.KV.Get(ingressAckKey); {
+	case err == nil:
+		if before, err = strconv.ParseUint(string(it.Value), 10, 64); err != nil {
+			return 0, err
+		}
+	case !errors.Is(err, store.ErrNotFound):
+		return 0, err
+	}
+	all, _, err := m.assignments()
+	if err != nil {
+		return 0, err
+	}
+	nodes, _, err := m.nodeMap()
+	if err != nil {
+		return 0, err
+	}
+	silent := m.silentNodes(nodes)
+	lowest, found := uint64(0), false
+	for id, a := range all {
+		if a.Box != IngressBox || a.Workload != IngressWorkload || a.Stop || silent[a.Node] || !ready(a, nodes) {
+			continue
+		}
+		gen := before
+		if ack, ok := acks[a.Node]; ok {
+			if gen = ack.Generation; ack.Instance != "" && ack.Instance != id {
+				gen = 0 // of the instance before this one
+			}
+		}
+		if !found || gen < lowest {
+			lowest, found = gen, true
+		}
+	}
+	if found {
+		return lowest, nil
+	}
+	for _, ack := range acks {
+		before = max(before, ack.Generation)
+	}
+	return before, nil
 }
 
 // ingressStatus: an Ingress is ready once the ingress controller acknowledged
@@ -251,7 +322,7 @@ func (m *Master) ingressStatus(rec BoxRecord, in manifest.Named[manifest.Ingress
 		}
 		st.IngressGen[in.Name] = need
 	}
-	acked, _, err := m.ingressAck()
+	acked, err := m.ingressAck()
 	if err != nil {
 		mem.Reason = err.Error()
 		return mem

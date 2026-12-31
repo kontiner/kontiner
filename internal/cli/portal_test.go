@@ -80,7 +80,7 @@ func startPortal(t *testing.T) *portalEnv {
 			}
 			// Confirms the routes, as the ingress agent does.
 			if c, err := e.m.IngressConfig(); err == nil {
-				_, _ = e.m.AckIngress(c.Generation)
+				_, _ = e.m.AckIngress("w1", "", c.Generation)
 			}
 			time.Sleep(5 * time.Millisecond)
 		}

@@ -28,7 +28,7 @@ func (l *lab) ack() {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	if _, err := l.m.AckIngress(c.Generation); err != nil {
+	if _, err := l.m.AckIngress("a", "", c.Generation); err != nil {
 		l.t.Fatal(err)
 	}
 }

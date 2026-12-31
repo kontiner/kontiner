@@ -62,6 +62,10 @@ const (
 	// firstProbeWait separates the first two readiness probes; each later
 	// wait is half as long again, up to Config.ProbeInterval.
 	firstProbeWait = 50 * time.Millisecond
+	// unreadyAfter and hungAfter are how many checks in a row fail before an
+	// instance gets no traffic, and before it is stopped to be replaced.
+	unreadyAfter = 3
+	hungAfter    = 6
 )
 
 // Config wires an Executor.
@@ -81,6 +85,9 @@ type Config struct {
 	// ProbeInterval is the longest wait between readiness probes (default
 	// 1s); a starting instance is probed more often.
 	ProbeInterval time.Duration
+	// CheckInterval separates the checks of an instance that was ready once
+	// (default 5s). After a failed readiness check it is ProbeInterval.
+	CheckInterval time.Duration
 	// Probe defaults to an HTTP GET from inside the container's network
 	// namespace.
 	Probe ProbeFunc
@@ -98,7 +105,10 @@ type Config struct {
 	Net        Network
 	Material   materialSource
 	LogOptions logbuf.Options
-	Log        io.Writer
+	// ImageUse is held for reading while an instance is made from its image,
+	// by every executor that shares the cache. Nil when nothing removes images.
+	ImageUse *sync.RWMutex
+	Log      io.Writer
 }
 
 // Network attaches instances to the worker's instance network
@@ -126,6 +136,7 @@ type inst struct {
 	st       agent.ExecStatus
 	cancel   context.CancelFunc
 	stopping bool
+	hung     string        // why it is stopped to be replaced: its liveness
 	started  bool          // the runc process was started
 	exited   chan struct{} // closed when the runc process has exited
 	done     chan struct{} // closed when the instance is torn down
@@ -135,6 +146,7 @@ type inst struct {
 	envPipe    *secretEnvPipe
 	// reason is the terminal reason without the teardown note.
 	reason string
+	image  image.Digest // guarded by Executor.mu; zero until it is known
 	// logs takes the instance's events while its process runs; nil before
 	// and after. Guarded by Executor.mu.
 	logs *logbuf.InstanceLog
@@ -156,6 +168,9 @@ func New(cfg Config) *Executor {
 	}
 	if cfg.ProbeInterval <= 0 {
 		cfg.ProbeInterval = time.Second
+	}
+	if cfg.CheckInterval <= 0 {
+		cfg.CheckInterval = 5 * time.Second
 	}
 	if cfg.Probe == nil {
 		cfg.Probe = netnsHTTPProbe
@@ -273,7 +288,7 @@ func (e *Executor) Stop(ctx context.Context, id string) error {
 		return err
 	}
 	if first {
-		go e.terminate(in)
+		go e.terminate(in, e.stopGrace(in))
 	}
 	return nil
 }
@@ -288,7 +303,7 @@ func (e *Executor) stopGrace(in *inst) time.Duration {
 }
 
 // terminate sends SIGTERM, then SIGKILL after the grace period.
-func (e *Executor) terminate(in *inst) {
+func (e *Executor) terminate(in *inst, grace time.Duration) {
 	id := in.a.InstanceID
 	e.mu.Lock()
 	started := in.started
@@ -301,11 +316,11 @@ func (e *Executor) terminate(in *inst) {
 	select {
 	case <-in.exited:
 		return
-	case <-time.After(e.stopGrace(in)):
+	case <-time.After(grace):
 	}
-	fmt.Fprintf(e.cfg.Log, "executor: %s did not stop within %s; killing\n", id, e.stopGrace(in))
+	fmt.Fprintf(e.cfg.Log, "executor: %s did not stop within %s; killing\n", id, grace)
 	e.mu.Lock()
-	in.event("did not stop within %s: SIGKILL", e.stopGrace(in))
+	in.event("did not stop within %s: SIGKILL", grace)
 	e.mu.Unlock()
 	_ = e.cfg.Runtime.Kill(ctx, id, "SIGKILL")
 	select {
@@ -315,8 +330,8 @@ func (e *Executor) terminate(in *inst) {
 	}
 }
 
-// Forget drops a terminal instance and its directory (its logs stay in the
-// log directory until the quota removes them).
+// Forget drops a terminal instance and its directory. Its logs stay until
+// CleanLogs.
 func (e *Executor) Forget(id string) {
 	e.mu.Lock()
 	in, ok := e.inst[id]
@@ -330,6 +345,70 @@ func (e *Executor) Forget(id string) {
 		_ = os.Remove(filepath.Join(e.dir(id), metaFile))
 		_ = os.RemoveAll(filepath.Join(e.dir(id), "bundle"))
 	}
+}
+
+// Images are the images of the instances that are not terminal.
+func (e *Executor) Images() map[image.Digest]bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[image.Digest]bool{}
+	for _, in := range e.inst {
+		if !in.image.IsZero() && !in.st.Phase.Terminal() {
+			out[in.image] = true
+		}
+	}
+	return out
+}
+
+// CleanLogs removes the logs of forgotten instances that nothing wrote to for
+// the given time. It returns how many instances that were.
+func (e *Executor) CleanLogs(age time.Duration, now time.Time) (int, error) {
+	entries, err := os.ReadDir(e.cfg.Dir)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, d := range entries {
+		id := d.Name()
+		dir := e.dir(id)
+		e.mu.Lock()
+		_, known := e.inst[id]
+		e.mu.Unlock()
+		// Only what Forget leaves: with its record or its rootfs, an instance
+		// still has something to clean up first.
+		if known || !d.IsDir() || !instanceIDRE.MatchString(id) || present(filepath.Join(dir, metaFile)) || present(filepath.Join(dir, "rootfs")) {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(dir, "logs"))
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		var last time.Time
+		for _, f := range files {
+			if fi, err := f.Info(); err == nil && fi.ModTime().After(last) {
+				last = fi.ModTime()
+			}
+		}
+		if now.Sub(last) < age {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "logs")); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		_ = os.Remove(dir) // only when nothing else is left
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+func present(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // Instances returns every known instance's state.
@@ -417,6 +496,8 @@ func (e *Executor) run(ctx context.Context, in *inst) {
 	switch {
 	case in.stopping:
 		in.event("stopped (%s)", describeExit(exit, werr))
+	case in.hung != "":
+		in.event("ended after failed liveness checks (%s)", describeExit(exit, werr))
 	case oom:
 		in.event("killed: out of memory (limit %s; %s)", in.a.Spec.Resources.Limits.Memory, describeExit(exit, werr))
 	default:
@@ -482,6 +563,8 @@ func (e *Executor) finish(in *inst, exit *instance.ExitStatus, startErr error) {
 		in.st.Phase, in.reason = instance.PhaseStopped, ""
 	case startErr != nil:
 		in.st.Phase, in.reason = instance.PhaseFailed, startErr.Error()
+	case in.hung != "":
+		in.st.Phase, in.reason = instance.PhaseFailed, in.hung
 	default:
 		in.st.Phase, in.reason = instance.PhaseFailed, describeExit(exit, nil)
 	}
@@ -591,10 +674,18 @@ func (e *Executor) prepare(ctx context.Context, in *inst) (*exec.Cmd, *logbuf.In
 	if err != nil {
 		return nil, nil, err
 	}
+	// CleanImages waits until the image is copied.
+	if e.cfg.ImageUse != nil {
+		e.cfg.ImageUse.RLock()
+		defer e.cfg.ImageUse.RUnlock()
+	}
 	dig, err := e.cfg.Puller.Ensure(pullCtx, ref, e.cfg.Platform)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pull: %w", err)
 	}
+	e.mu.Lock()
+	in.image = dig
+	e.mu.Unlock()
 	cfg, err := e.cfg.Puller.Cache.Config(dig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("image config: %w", err)
@@ -620,7 +711,20 @@ func (e *Executor) prepare(ctx context.Context, in *inst) (*exec.Cmd, *logbuf.In
 		return nil, nil, err
 	}
 	rootfs := filepath.Join(dir, "rootfs")
-	if err := e.cfg.RootFS.Prepare(ctx, dig, rootfs); err != nil {
+	res, err := limits(a)
+	if err != nil {
+		return nil, nil, err
+	}
+	if res.storage > 0 {
+		err = e.cfg.RootFS.PrepareLimited(ctx, dig, rootfs, res.storage)
+		if errors.Is(err, image.ErrNoLimiter) {
+			fmt.Fprintf(e.cfg.Log, "executor: %s: %v\n", id, err)
+			err = e.cfg.RootFS.Prepare(ctx, dig, rootfs)
+		}
+	} else {
+		err = e.cfg.RootFS.Prepare(ctx, dig, rootfs)
+	}
+	if err != nil {
 		return nil, nil, fmt.Errorf("rootfs: %w", err)
 	}
 	user := cfg.User
@@ -685,10 +789,6 @@ func (e *Executor) prepare(ctx context.Context, in *inst) (*exec.Cmd, *logbuf.In
 		mounts = append(mounts, runtime.Mount{Destination: "/etc/resolv.conf", Type: "bind", Source: att.ResolvConf,
 			Options: []string{"bind", "ro", "nosuid", "nodev", "noexec"}})
 		e.set(in, func(st *agent.ExecStatus) { st.IP = att.IP.Addr().String() })
-	}
-	res, err := limits(a)
-	if err != nil {
-		return nil, nil, err
 	}
 	hostname := id
 	if len(hostname) > 63 {
@@ -853,7 +953,9 @@ func lstatIn(rootfs, p string) (os.FileInfo, error) {
 	return root.Lstat(rel)
 }
 
-type resources struct{ mem, cpu, pids int64 }
+// resources are the limits of an instance; storage is for the files outside its
+// volumes, 0 for no limit.
+type resources struct{ mem, cpu, pids, storage int64 }
 
 // limits: memory is capped at the limit, else the request (the scheduler
 // placed the instance by it); CPU is capped only by an explicit limit; PIDs
@@ -877,6 +979,13 @@ func limits(a master.Assignment) (resources, error) {
 	}
 	if l.PIDs > 0 {
 		r.pids = l.PIDs
+	}
+	if l.Storage != "" {
+		n, err := quantity.ParseMemoryBytes(l.Storage)
+		if err != nil {
+			return r, fmt.Errorf("storage limit: %w", err)
+		}
+		r.storage = n
 	}
 	return r, nil
 }
@@ -931,7 +1040,8 @@ func withPath(env []string) []string {
 }
 
 // readiness marks the instance Ready: at once without a probe, else when
-// the HTTP probe first passes. The probe stops when the instance exits.
+// the HTTP probe first passes. From then on it is checked for as long as the
+// instance runs, and so is its liveness.
 func (e *Executor) readiness(ctx context.Context, in *inst) {
 	id := in.a.InstanceID
 	pid := 0
@@ -958,12 +1068,98 @@ func (e *Executor) readiness(ctx context.Context, in *inst) {
 			}
 		}
 	}
+	e.setReady(ctx, in, nil)
+	if p := in.a.Spec.Liveness; p != nil {
+		go e.watchLiveness(ctx, in, pid, instance.HTTPGet{Port: p.Port, Path: p.Path})
+	}
+	if p := in.a.Spec.Readiness; p != nil {
+		e.watchReadiness(ctx, in, pid, instance.HTTPGet{Port: p.Port, Path: p.Path})
+	}
+}
+
+// setReady makes a running instance Ready, or Running again with the failure
+// of its readiness check as the reason.
+func (e *Executor) setReady(ctx context.Context, in *inst, failure error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if ctx.Err() == nil && in.st.Phase == instance.PhaseRunning {
-		in.st.Phase, in.st.Ready = instance.PhaseReady, true
+	if ctx.Err() != nil || in.hung != "" {
+		return // it is ending
+	}
+	switch {
+	case failure == nil && in.st.Phase == instance.PhaseRunning:
+		in.st.Phase, in.st.Ready, in.st.Reason = instance.PhaseReady, true, ""
 		in.event("ready")
+	case failure != nil && in.st.Phase == instance.PhaseReady:
+		in.st.Phase, in.st.Ready, in.st.Reason = instance.PhaseRunning, false, "readiness check failed: "+failure.Error()
+		in.event("not ready: %d readiness checks in a row failed: %v", unreadyAfter, failure)
+	default:
+		return
+	}
+	e.signal()
+}
+
+// watchReadiness takes an instance that fails its readiness check several
+// times in a row out of traffic, and back once it passes. It never stops it.
+func (e *Executor) watchReadiness(ctx context.Context, in *inst, pid int, get instance.HTTPGet) {
+	wait := e.cfg.CheckInterval
+	for fails := 0; pause(ctx, wait); {
+		err := e.cfg.Probe(ctx, pid, get)
+		if err == nil {
+			fails, wait = 0, e.cfg.CheckInterval
+			e.setReady(ctx, in, nil)
+			continue
+		}
+		// Look again soon: to be sure, and later to see it recover.
+		wait = min(e.cfg.ProbeInterval, e.cfg.CheckInterval)
+		if fails++; fails >= unreadyAfter {
+			e.setReady(ctx, in, err)
+		}
+	}
+}
+
+// watchLiveness ends an instance that fails its liveness check several times
+// in a row; it is then Failed, and the master replaces it. Without a readiness
+// check nothing says when the process has started, so failures count only
+// after the check passed once.
+func (e *Executor) watchLiveness(ctx context.Context, in *inst, pid int, get instance.HTTPGet) {
+	alive := in.a.Spec.Readiness != nil
+	for fails := 0; pause(ctx, e.cfg.CheckInterval); {
+		err := e.cfg.Probe(ctx, pid, get)
+		if err == nil {
+			alive, fails = true, 0
+			continue
+		}
+		if !alive {
+			continue
+		}
+		if fails++; fails < hungAfter {
+			continue
+		}
+		e.mu.Lock()
+		if ctx.Err() != nil {
+			e.mu.Unlock()
+			return
+		}
+		in.hung = fmt.Sprintf("%d liveness checks in a row failed: %v", hungAfter, err)
+		in.st.Phase, in.st.Ready, in.st.Reason = instance.PhaseRunning, false, in.hung
+		// It does not answer, so it hardly finishes work: a long stopTimeout
+		// would only delay its replacement.
+		grace := min(e.stopGrace(in), DefaultStopGrace)
+		in.event("%s; stopping: SIGTERM, then SIGKILL after %s", in.hung, grace)
 		e.signal()
+		e.mu.Unlock()
+		e.terminate(in, grace)
+		return
+	}
+}
+
+// pause waits for d and reports whether ctx still runs.
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return ctx.Err() == nil
 	}
 }
 

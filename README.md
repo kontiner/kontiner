@@ -350,8 +350,9 @@ kt setup monitoring --share-prometheus portal         # lets the instances of on
 ```
 
 To serve an application by hostname over HTTPS, install Traefik once, then add
-an Ingress to the Box. A single Traefik on `master-worker-node` serves every
-Ingress on ports 80/443 ([Ingress and TLS](docs/networking.md#ingress-public-and-tls)):
+an Ingress to the Box. Traefik on `master-worker-node` serves every
+Ingress on ports 80/443 ([Ingress and TLS](docs/networking.md#ingress-public-and-tls)).
+It can also run on [more nodes](docs/networking.md#an-entrance-that-survives-a-lost-node), so that the loss of one does not stop it:
 
 ```sh
 kt setup traefik                                  # ports 80 and 443

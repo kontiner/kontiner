@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -42,6 +43,10 @@ func (im Importer) Import(path string, plat Platform) (Digest, error) {
 		return Digest{}, err
 	}
 	if im.Cache.Has(dig) {
+		// Pulled before; now it must stay.
+		if err := os.Remove(filepath.Join(im.Cache.Dir(dig), pulledMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Digest{}, err
+		}
 		return dig, nil
 	}
 	st, err := im.Cache.Stage()

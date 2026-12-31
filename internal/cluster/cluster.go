@@ -67,7 +67,8 @@ const SystemWorkerName = "master-worker-node"
 type Node struct {
 	Name          string            `json:"name"`
 	SystemWorker  bool              `json:"systemWorker,omitempty"`
-	Arch          string            `json:"arch"` // e.g. amd64, arm64
+	Ingress       bool              `json:"ingress,omitempty"` // may run the ingress controller beside applications
+	Arch          string            `json:"arch"`              // e.g. amd64, arm64
 	Labels        map[string]string `json:"labels,omitempty"`
 	Cordoned      bool              `json:"cordoned"` // no new placement
 	Draining      bool              `json:"draining"` // being emptied
@@ -134,6 +135,10 @@ const FeatureRestoreHold = "restore-hold"
 // FeatureVolumeMove is reported by an agent that can send its volumes to
 // another worker and receive them (they are on Btrfs).
 const FeatureVolumeMove = "volume-move"
+
+// FeatureStorageLimits is reported by an agent that can limit the size of
+// volumes and of the files outside them (Btrfs).
+const FeatureStorageLimits = "storage-limits"
 
 // HasFeature reports whether the agent reported feature f.
 func (n Node) HasFeature(f string) bool {
