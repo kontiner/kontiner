@@ -52,7 +52,10 @@ func (m *Master) EnrollSystemWorker(opts StoreOptions, csr []byte, node cluster.
 	if len(opts.EtcdEndpoints) == 0 {
 		kv, err = store.DialEmbedded(etcdDir(m.DataDir), "")
 	} else {
-		kv, err = store.OpenEtcd(opts.etcd(m.DataDir))
+		var eo store.EtcdOptions
+		if eo, err = opts.etcd(m.DataDir); err == nil {
+			kv, err = store.OpenEtcd(eo)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("connect to master store: %w", err)

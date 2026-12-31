@@ -41,18 +41,10 @@ func (m *Master) serverCert(base string, hosts []string, now time.Time) (certPEM
 	certPath, keyPath := filepath.Join(dir, base+".crt"), filepath.Join(dir, base+".key")
 	certPEM, cerr := os.ReadFile(certPath)
 	keyPEM, kerr := os.ReadFile(keyPath)
-	if cerr == nil && kerr == nil && m.serverCertUsable(certPEM, keyPEM, hosts, now) {
+	if cerr == nil && kerr == nil && certUsable(m.CA, certPEM, keyPEM, hosts, now) {
 		return certPEM, keyPEM, false, nil
 	}
-	var dns []string
-	var ips []net.IP
-	for _, h := range hosts {
-		if ip := net.ParseIP(h); ip != nil {
-			ips = append(ips, ip)
-		} else {
-			dns = append(dns, h)
-		}
-	}
+	dns, ips := splitHosts(hosts)
 	certPEM, keyPEM, err = m.CA.IssueServerAt(hosts[0], dns, ips, now)
 	if err != nil {
 		return nil, nil, false, err
@@ -66,7 +58,20 @@ func (m *Master) serverCert(base string, hosts []string, now time.Time) (certPEM
 	return certPEM, keyPEM, true, nil
 }
 
-func (m *Master) serverCertUsable(certPEM, keyPEM []byte, hosts []string, now time.Time) bool {
+func splitHosts(hosts []string) (dns []string, ips []net.IP) {
+	for _, h := range hosts {
+		if ip := net.ParseIP(h); ip != nil {
+			ips = append(ips, ip)
+		} else {
+			dns = append(dns, h)
+		}
+	}
+	return dns, ips
+}
+
+// certUsable reports whether the certificate is of authority, names all hosts,
+// and is not due for renewal.
+func certUsable(authority *ca.CA, certPEM, keyPEM []byte, hosts []string, now time.Time) bool {
 	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
 		return false
 	}
@@ -80,7 +85,7 @@ func (m *Master) serverCertUsable(certPEM, keyPEM []byte, hosts []string, now ti
 		return false
 	}
 	pool := x509.NewCertPool()
-	pool.AddCert(m.CA.Cert)
+	pool.AddCert(authority.Cert)
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now}); err != nil {
 		return false
 	}

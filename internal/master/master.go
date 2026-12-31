@@ -6,6 +6,7 @@ package master
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -75,6 +76,8 @@ type Master struct {
 	started time.Time
 	clock   func() time.Time
 
+	stopPeers func() // ends the renewal of the etcd member's certificate
+
 	suspectMu sync.Mutex
 	suspects  map[string]*suspicion // by volume (autofailover.go)
 	// short holds the Boxes that had lost instances at the last look of
@@ -122,6 +125,9 @@ func (m *Master) Close() error {
 	if m == nil {
 		return nil // a failed Bootstrap in a test cleanup
 	}
+	if m.stopPeers != nil {
+		m.stopPeers()
+	}
 	if c, ok := m.KV.(interface{ Close() error }); ok {
 		return c.Close()
 	}
@@ -137,10 +143,21 @@ func etcdDir(dataDir string) string { return filepath.Join(dataDir, "master", "e
 type StoreOptions struct {
 	EtcdEndpoints []string
 	EtcdTLS       *tls.Config
+	// Peers makes the embedded etcd one of several. Nil: it is the only one.
+	Peers *EtcdPeers
 }
 
-func (o StoreOptions) etcd(dataDir string) store.EtcdOptions {
-	return store.EtcdOptions{Dir: etcdDir(dataDir), Endpoints: o.EtcdEndpoints, TLS: o.EtcdTLS}
+func (o StoreOptions) etcd(dataDir string) (store.EtcdOptions, error) {
+	eo := store.EtcdOptions{Dir: etcdDir(dataDir), Endpoints: o.EtcdEndpoints, TLS: o.EtcdTLS}
+	if o.Peers == nil {
+		return eo, nil
+	}
+	if len(o.EtcdEndpoints) > 0 {
+		return eo, errors.New("an external etcd has members of its own")
+	}
+	var err error
+	eo.Peers, err = o.Peers.prepare(dataDir, time.Now())
+	return eo, err
 }
 
 // Backup writes a verified copy of the control-plane state to w. It works
@@ -274,7 +291,11 @@ func CheckRestore(r io.Reader) ([]string, error) {
 // openState opens the control-plane store, moving the state of a master
 // that kept it in master/state.json (before etcd) into etcd on first use.
 func openState(dataDir string, o StoreOptions) (*store.EtcdKV, error) {
-	kv, err := store.OpenEtcd(o.etcd(dataDir))
+	eo, err := o.etcd(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	kv, err := store.OpenEtcd(eo)
 	if errors.Is(err, store.ErrLocked) {
 		return nil, fmt.Errorf("%w: stop it, or use the API", err)
 	}
@@ -359,7 +380,14 @@ func BootstrapWith(dataDir string, o StoreOptions) (*Master, error) {
 	if err != nil {
 		return nil, err
 	}
+	stopPeers := func() {}
+	if o.Peers != nil {
+		var ctx context.Context
+		ctx, stopPeers = context.WithCancel(context.Background())
+		go o.Peers.keep(ctx, dataDir)
+	}
 	return &Master{
+		stopPeers:  stopPeers,
 		started:    time.Now(),
 		DataDir:    dataDir,
 		CA:         authority,
