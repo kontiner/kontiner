@@ -19,7 +19,8 @@ import (
 const fakeBtrfs = `#!/bin/sh
 case "$1 $2" in
 "send -q") [ "$FAKE_FAIL" = send ] && { echo "ERROR: send ioctl failed" >&2; head -c 100 /dev/zero; exit 1; }
-  exec tar -C "$(dirname "$3")" -cf - "$(basename "$3")" ;;
+  snap=$3; [ "$3" = -p ] && { [ -d "$4" ] || { echo "ERROR: no parent" >&2; exit 1; }; snap=$5; }
+  exec tar -C "$(dirname "$snap")" -cf - "$(basename "$snap")" ;;
 "receive -e") [ "$FAKE_FAIL" = receive ] && { cat >/dev/null; echo "ERROR: no space left" >&2; exit 1; }
   exec tar -C "$3" -xf - ;;
 "subvolume snapshot") if [ "$3" = -r ]; then exec cp -a "$4" "$5"; fi
