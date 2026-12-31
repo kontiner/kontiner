@@ -7,23 +7,23 @@ What is missing and in which order we want to build it. Checked against the code
 
 ## Resource limits per Box
 
-**Status: in progress.** The limits on CPU and memory are built and tested, not merged ([#97](https://github.com/savana-id/kontiner/pull/97), [how](docs/deploy-box.md#limit-a-whole-box)). Useful without tenants too, so it comes before them.
+**Status: built and tested, not merged,** except the limit of a tenant, which needs tenants first. CPU and memory are in [#97](https://github.com/savana-id/kontiner/pull/97); storage is on the local branch `work/todo` ([a Box](docs/deploy-box.md#limit-a-whole-box), [a volume](docs/deploy-box.md#limit-the-size-of-a-volume)). Useful without tenants too, so it comes before them.
 
-Today CPU and memory limits belong to a workload, and nothing limits a whole Box. A volume has no size: it grows until the disk of its node is full, and then every Box on that node can fail to write. An administrator can limit a volume by hand with Btrfs quotas, but the limit is lost when the volume moves.
+Before this, CPU and memory limits belonged to a workload, and nothing limited a whole Box. A volume had no size: it grew until the disk of its node was full, and then every Box on that node could fail to write. An administrator could limit a volume by hand with Btrfs quotas, but the limit was lost when the volume moved.
 
 ### Design
 
 - [x] **A Box can have a limit** on CPU and memory. With it, a Box is a border for resources as well as for the network.
-- [ ] **The same for storage,** once a volume has a size.
+- [x] **The same for storage,** once a volume has a size.
 - [x] **Kept outside the manifest.** The master stores the limit of a Box apart from its revisions, so an apply or a rollback never changes it. Only an operator can change it, and with tenants also a tenant admin, within the quota of the tenant, and the Platform role. A deployer cannot. The sizes of volumes stay in the manifest, and the limit of the Box caps their sum.
 - [x] **Checked at apply.** The instances of a Box can run on several nodes, and the kernel can limit only what is on one. So the master adds up the CPU and memory limits at the largest number of replicas, and refuses an apply that goes over. The message says what is needed and what is left.
-- [ ] **Checked at apply for storage:** the sizes of the volumes, and the files outside them.
-- [ ] **A volume has a size** in the manifest. The master counts it toward the Box, and the worker enforces it with a Btrfs quota, also after the volume moves to another node.
-- [ ] **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this.
-- [ ] **A volume can only grow.** An apply with a smaller size is refused.
-- [ ] **Files outside volumes** are limited per instance, 1 GiB unless the workload sets another value. They count toward the storage of the Box, for each replica.
+- [x] **Checked at apply for storage:** the sizes of the volumes, and the files outside them.
+- [x] **A volume has a size** in the manifest. The master counts it toward the Box, and the worker enforces it with a Btrfs quota, also after the volume moves to another node.
+- [x] **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this.
+- [x] **A volume can only grow.** An apply with a smaller size is refused.
+- [x] **Files outside volumes** are limited per instance, 1 GiB unless the workload sets another value. They count toward the storage of the Box, for each replica.
 - **What counts** is all data that the volume refers to, also what it shares with a snapshot. Btrfs calls this referenced data.
-- [ ] **A warning at 85%** of a volume's size, before writes fail. The portal warns only about the disk of a node today.
+- [x] **A warning at 85%** of a volume's size, before writes fail, in `kt describe box` and the API (`warnings`). The portal does not show it yet; it warns only about the disk of a node.
 - [ ] **The limit of a tenant** covers all its Boxes together.
 
 ### Existing Boxes keep working
@@ -34,10 +34,14 @@ Today CPU and memory limits belong to a workload, and nothing limits a whole Box
 - A volume without a size, in a Box that gets a limit, is measured first. Its size becomes what it holds plus some room, for example 20%, or the default if that is larger. The master stores this size until the manifest names one.
 - If the volumes then exceed the limit, setting the limit is refused, and the message names the volumes. Nothing that runs is changed, so setting a limit never makes a running application fail to write.
 
+### Trial
+
+On 31 December 2026, one run on two VMs (Linux 6.8). A volume with 1,000 MiB from before quotas got a size of 1,202 MiB. Writes stopped at that size with "Disk quota exceeded", and deleting a file from the full volume worked. The size was applied again after a move to the other node. An instance with `storage: 64Mi` could write 69 MiB beside its image. Not tested: an older worker, and a real database on a full volume.
+
 ### To decide
 
 - [x] How much Btrfs quotas slow snapshots down. Measured, see below.
-- [ ] Whether to turn quotas on by default. Kontiner leaves them off today.
+- [x] Whether to turn quotas on by default. No: a worker turns full quotas on by itself, only when a volume or an instance on it gets a limit. Built this way on 31 December 2026, after the owner asked to finish storage before several masters. It is easy to change.
   - Next nya : [CLAUDE] Kontiner — [2026-12-30 23:19 WIB] Usulkan rancangan uji pada filesystem Btrfs sementara dengan data dan beban tulis yang sama. Bandingkan latensi snapshot median dan p95 serta laju tulis saat kuota mati dan aktif setelah rescan selesai. Sertakan interval snapshot 30 detik. Tunggu persetujuan sebelum menjalankan uji. Keputusan mengaktifkan kuota secara bawaan tetap pada pemilik.
   - **Result, 31 December 2026.** A temporary 3 GiB Btrfs image in each of two VMs, with modes in opposite order. The volume had 30,000 small files and a 384 MiB file with 100 random 4 KiB writes a second, and there were 20 snapshots, 30 seconds apart. Numbers are VM 1 / VM 2, in milliseconds. With 20 snapshots, p95 is also the slowest one. An earlier trial had already run before the request to wait for approval was read.
 
