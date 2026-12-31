@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -146,5 +147,14 @@ func TestLiveTenantEgress(t *testing.T) {
 			t.Fatalf("the test cannot reach the worker over IPv6 at all: %v", err)
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func TestPlatformAddress(t *testing.T) {
+	n := &Network{plan: Plan{Peers: []Peer{{Address: "203.0.113.5"}}, Platform: []string{"203.0.113.20", "198.51.100.0/28"}}}
+	for a, want := range map[string]bool{"203.0.113.5": true, "203.0.113.20": true, "198.51.100.15": true, "198.51.100.16": false, "203.0.113.6": false} {
+		if n.PlatformAddress(netip.MustParseAddr(a)) != want {
+			t.Errorf("%s: want %v", a, want)
+		}
 	}
 }

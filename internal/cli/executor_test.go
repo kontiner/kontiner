@@ -1,13 +1,20 @@
 package cli
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+
+	"github.com/savana-id/kontiner/internal/image"
 )
 
 func TestLoadRegistryAuth(t *testing.T) {
@@ -47,7 +54,7 @@ func TestLoadRegistryAuth(t *testing.T) {
 
 func TestRegistryTransportCA(t *testing.T) {
 	dir := t.TempDir()
-	if tr, err := registryTransport(filepath.Join(dir, "none.pem")); err != nil || tr != nil {
+	if tr, err := registryTransport(filepath.Join(dir, "none.pem")); err != nil || tr != http.DefaultTransport {
 		t.Errorf("no CA file: %v %v", tr, err)
 	}
 	bad := filepath.Join(dir, "bad.pem")
@@ -100,5 +107,62 @@ func TestWorkerRegistryLogin(t *testing.T) {
 	}
 	if code, out, _ := run("", "registry-list"); code != 0 || out != "index.docker.io\tme\n" {
 		t.Errorf("list after logout: %q", out)
+	}
+}
+
+func TestRegistryTenantHosts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	if hosts, err := registryTenantHosts(path); err != nil || len(hosts) != 0 {
+		t.Errorf("no file: %v, %v", hosts, err)
+	}
+	if err := os.WriteFile(path, []byte("# ours\nregistry.lab.example:5000\n\n  harbor.lab.example # and this\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hosts, err := registryTenantHosts(path); err != nil || !slices.Equal(hosts, []string{"registry.lab.example:5000", "harbor.lab.example"}) {
+		t.Errorf("got %v, %v", hosts, err)
+	}
+	if _, err := registryTenantHosts(t.TempDir()); err == nil {
+		t.Error("a file that cannot be read opens nothing, and must say so")
+	}
+}
+
+func TestOwnAddress(t *testing.T) {
+	if !ownAddress(netip.MustParseAddr("127.0.0.1")) || ownAddress(netip.MustParseAddr("203.0.113.77")) {
+		t.Error("wrong")
+	}
+}
+
+func TestWorkerKeepsTenantsToTheRules(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	dir := t.TempDir()
+	reg, err := newRegistry(executorOptions{DataDir: dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := image.ParseReference(host + "/app:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull := func() string {
+		_, err := reg.Resolve(image.ForTenantBox(t.Context(), "ktn-red--web"), ref, image.CurrentPlatform())
+		if err == nil {
+			t.Fatal("no error from a server that is no registry")
+		}
+		return err.Error()
+	}
+	if s := pull(); !strings.Contains(s, "only if an operator allows it") {
+		t.Errorf("got %s", s)
+	}
+	if err := os.WriteFile(filepath.Join(dir, registryTenantFile), []byte(host+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := pull(); strings.Contains(s, "only if an operator allows it") { // it speaks no TLS
+		t.Errorf("after the host was allowed: %s", s)
+	}
+	if asked.Load() != 0 {
+		t.Error("sent a request without TLS")
 	}
 }

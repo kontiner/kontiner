@@ -449,3 +449,15 @@ func (n *Network) Gateway() netip.Addr {
 	defer n.mu.Unlock()
 	return n.gateway
 }
+
+// PlatformAddress reports whether an address is one of the cluster itself:
+// another worker, a master, or what the operator added.
+func (n *Network) PlatformAddress(a netip.Addr) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.ContainsFunc(n.plan.Peers, func(p Peer) bool { return p.Address == a.String() }) ||
+		slices.ContainsFunc(n.plan.Platform, func(s string) bool {
+			p, err := ParsePlatform(s)
+			return err == nil && p.Contains(a)
+		})
+}
