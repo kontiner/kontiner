@@ -246,7 +246,7 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		rep.Features = append(rep.Features, cluster.FeatureVolumeMove)
 	}
 	if s.Standby != nil {
-		rep.Features = append(rep.Features, cluster.FeatureStandby)
+		rep.Features = append(rep.Features, cluster.FeatureStandby, cluster.FeatureStandbyFailover)
 	}
 	if s.Volumes != nil {
 		if s.Volumes.Quotas != nil {
