@@ -44,6 +44,7 @@ Usage:
   kt master user create Issue an operator, deployer, or monitoring identity
   kt master user rotate|revoke  Replace or revoke an identity (also: user revoked)
   kt master keys request  Copy the keys of a master to a new one (also: export, import)
+  kt master member list  The masters that share one etcd (also: add, remove, reset)
   kt master backup      Write a verified copy of the control-plane state
   kt master restore     Restore the state from a backup (master stopped)
   kt node token create  Issue a worker enrollment token
@@ -157,7 +158,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func runMaster(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: kt master <init|serve|join-system-worker|user create|rotate|revoke|revoked|keys request|export|import|backup|restore>")
+		fmt.Fprintln(stderr, "Usage: kt master <init|serve|join-system-worker|user create|rotate|revoke|revoked|keys request|export|import|member list|add|remove|reset|backup|restore>")
 		return 2
 	}
 	switch args[0] {
@@ -169,6 +170,8 @@ func runMaster(args []string, stdout, stderr io.Writer) int {
 		return runMasterJoinSystemWorker(args[1:], stdout, stderr)
 	case "user":
 		return runMasterUser(args[1:], stdout, stderr)
+	case "member":
+		return runMasterMember(args[1:], stdout, stderr)
 	case "keys":
 		return runMasterKeys(args[1:], stdout, stderr)
 	case "backup":
