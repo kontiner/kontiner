@@ -21,6 +21,8 @@ type Request struct {
 	Taken           map[string]bool   // with OnePerNode, nodes that have one already
 	Arch            string            // required CPU arch; empty = any
 	NodeSelector    map[string]string // required node labels
+	NodePreference  map[string]string // node labels to look for first
+	Running         map[string]int    // replicas that each node has already
 	RequiredVolumes []string          // named volumes that pin placement
 	// VolumeOwners names, for volumes that were ever moved, the node the
 	// authoritative ownership record assigns them to: only that node may
@@ -83,10 +85,8 @@ func Fit(n cluster.Node, req Request) (bool, string) {
 	if req.Arch != "" && n.Arch != req.Arch {
 		return false, fmt.Sprintf("arch mismatch: need %s, node is %s", req.Arch, n.Arch)
 	}
-	for k, v := range req.NodeSelector {
-		if n.Labels[k] != v {
-			return false, fmt.Sprintf("label %s=%s not satisfied (node has %q)", k, v, n.Labels[k])
-		}
+	if ok, why := n.Matches(req.NodeSelector); !ok {
+		return false, why
 	}
 	for _, vol := range req.RequiredVolumes {
 		if owner, ok := req.VolumeOwners[vol]; ok && owner != n.Name {
@@ -131,16 +131,25 @@ type Result struct {
 	Unschedulable []Unschedulable
 }
 
-// Schedule places replicas of req across nodes. It spreads replicas by
-// preferring the fit node currently holding the fewest of this workload's
-// replicas, breaking ties by most available CPU then node name. Capacity is
+// Schedule places replicas of req across nodes. Of the nodes that fit it takes
+// the one with the most labels of NodePreference, then with the fewest replicas
+// of this workload (Running and those placed here), then with the most
+// available CPU, then by name. Capacity is
 // accounted as replicas are placed. Unplaceable replicas are reported with
 // per-node reasons.
 func Schedule(req Request, replicas int, nodes []cluster.Node) Result {
 	// Work on copies so the caller's nodes are not mutated.
 	work := make([]cluster.Node, len(nodes))
 	copy(work, nodes)
-	placedCount := make([]int, len(work))
+	count, liked := make([]int, len(work)), make([]int, len(work))
+	for i, n := range work {
+		count[i] = req.Running[n.Name]
+		for k, v := range req.NodePreference {
+			if have, ok := n.Labels[k]; ok && have == v {
+				liked[i]++
+			}
+		}
+	}
 	if req.OnePerNode {
 		taken := map[string]bool{}
 		for name := range req.Taken {
@@ -158,7 +167,7 @@ func Schedule(req Request, replicas int, nodes []cluster.Node) Result {
 				reasons[work[i].Name] = why
 				continue
 			}
-			if best == -1 || better(work[i], placedCount[i], work[best], placedCount[best]) {
+			if best == -1 || liked[i] > liked[best] || liked[i] == liked[best] && better(work[i], count[i], work[best], count[best]) {
 				best = i
 			}
 		}
@@ -169,7 +178,7 @@ func Schedule(req Request, replicas int, nodes []cluster.Node) Result {
 		res.Placements = append(res.Placements, work[best].Name)
 		work[best].Allocated.CPUMillis += req.Resources.CPUMillis
 		work[best].Allocated.MemBytes += req.Resources.MemBytes
-		placedCount[best]++
+		count[best]++
 		if req.OnePerNode {
 			req.Taken[work[best].Name] = true
 		}
@@ -178,7 +187,7 @@ func Schedule(req Request, replicas int, nodes []cluster.Node) Result {
 }
 
 // better reports whether candidate (a) is a better placement than the current
-// best (b): fewer replicas already placed, then more available CPU, then lower
+// best (b): fewer replicas, then more available CPU, then lower
 // node name for determinism.
 func better(a cluster.Node, aCount int, b cluster.Node, bCount int) bool {
 	if aCount != bCount {

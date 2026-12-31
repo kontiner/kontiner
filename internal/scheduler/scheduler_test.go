@@ -133,3 +133,41 @@ func TestFitVolumeOwnerPins(t *testing.T) {
 		t.Errorf("owner refused: %q", why)
 	}
 }
+
+func TestScheduleChoosesNodes(t *testing.T) {
+	ssd := func(n cluster.Node, more ...string) cluster.Node {
+		n.Labels = map[string]string{"disk": "ssd"}
+		for _, k := range more {
+			n.Labels[k] = "yes"
+		}
+		return n
+	}
+	req := Request{Resources: cluster.Resources{CPUMillis: 1000}}
+	disk := map[string]string{"disk": "ssd"}
+	for _, tc := range []struct {
+		name  string
+		req   func(*Request)
+		nodes []cluster.Node
+		n     int
+		want  string
+	}{
+		{"replicas that run count", func(r *Request) { r.Running = map[string]int{"a": 2, "b": 1} },
+			[]cluster.Node{node("a", 9000, 1<<30), node("b", 8000, 1<<30), node("c", 4000, 1<<30)}, 3, "c b c"},
+		{"required", func(r *Request) { r.NodeSelector = disk },
+			[]cluster.Node{node("a", 9000, 1<<30), ssd(node("b", 2000, 1<<30))}, 3, "b b"},
+		{"preferred while there is room", func(r *Request) { r.NodePreference = disk },
+			[]cluster.Node{node("a", 9000, 1<<30), ssd(node("b", 2000, 1<<30))}, 3, "b b a"},
+		{"preferred before spreading", func(r *Request) { r.NodePreference, r.Running = disk, map[string]int{"b": 5} },
+			[]cluster.Node{node("a", 9000, 1<<30), ssd(node("b", 2000, 1<<30))}, 1, "b"},
+		{"most labels first", func(r *Request) { r.NodePreference = map[string]string{"disk": "ssd", "gpu": "yes"} },
+			[]cluster.Node{node("a", 9000, 1<<30), ssd(node("b", 9000, 1<<30)), ssd(node("c", 1000, 1<<30), "gpu")}, 3, "c b b"},
+		{"another value is no match", func(r *Request) { r.NodePreference = map[string]string{"disk": ""} },
+			[]cluster.Node{node("a", 9000, 1<<30), ssd(node("b", 1000, 1<<30))}, 1, "a"},
+	} {
+		r := req
+		tc.req(&r)
+		if got := strings.Join(Schedule(r, tc.n, tc.nodes).Placements, " "); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
