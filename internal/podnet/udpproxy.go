@@ -364,7 +364,7 @@ func packetSource(a netip.Addr) []byte {
 		return unix.PktInfo4(&unix.Inet4Pktinfo{Spec_dst: a.As4()})
 	case a.Is6():
 		info := unix.Inet6Pktinfo{Addr: a.As16()}
-		if i, err := strconv.Atoi(a.Zone()); err == nil {
+		if i, err := strconv.ParseUint(a.Zone(), 10, 32); err == nil {
 			info.Ifindex = uint32(i)
 		}
 		return unix.PktInfo6(&info)
