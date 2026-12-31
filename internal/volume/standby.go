@@ -35,6 +35,9 @@ type StandbyCopy struct {
 	VolumeID   string    `json:"volumeID"`
 	Generation uint64    `json:"generation"`
 	TakenAt    time.Time `json:"takenAt"`
+	// Of the volume, for PromoteStandby.
+	CreatedAt  time.Time `json:"createdAt,omitzero"`
+	Unprepared bool      `json:"unprepared,omitempty"`
 }
 
 func (c StandbyCopy) validate() error {
@@ -194,7 +197,7 @@ func (s Store) SendStandby(ctx context.Context, snap Snapshotter, stream BtrfsSt
 	if err != nil {
 		return c, false, err
 	}
-	c = StandbyCopy{Name: id, VolumeID: v.ID, Generation: v.Generation, TakenAt: time.Now().UTC()}
+	c = StandbyCopy{Name: id, VolumeID: v.ID, Generation: v.Generation, TakenAt: time.Now().UTC(), CreatedAt: v.CreatedAt, Unprepared: v.Unprepared}
 	if err := c.validate(); err != nil {
 		return c, false, err
 	}
@@ -282,4 +285,50 @@ func (c *cutReader) Read(p []byte) (int, error) {
 		c.err = err
 	}
 	return n, err
+}
+
+// Cloner makes a writable snapshot, as BtrfsSnapshotter does.
+type Cloner interface {
+	Clone(ctx context.Context, srcPath, destPath string) error
+}
+
+// PromoteStandby makes the volume, at the given generation, from the newest
+// copy here. It is for a volume whose node is lost: what was written after the
+// copy is lost too. The copy stays: the lost node has the same, so once it is
+// back it needs only what changed since. Doing it again changes nothing.
+func (s Store) PromoteStandby(ctx context.Context, cl Cloner, name, node string, generation uint64) (StandbyCopy, error) {
+	here, err := s.StandbyCopies(name)
+	if err != nil {
+		return StandbyCopy{}, err
+	}
+	if s.Exists(name) {
+		v, err := s.Get(name)
+		if err == nil && v.Generation != generation {
+			err = fmt.Errorf("%w: %s at generation %d, not %d", ErrDestExists, name, v.Generation, generation)
+		}
+		return StandbyCopy{}, err
+	}
+	if len(here) == 0 {
+		return StandbyCopy{}, fmt.Errorf("no standby copy of volume %s is here", name)
+	}
+	c := here[len(here)-1]
+	if err := os.MkdirAll(filepath.Join(s.root, name), 0o700); err != nil {
+		return c, err
+	}
+	// Without metadata it is what an interrupted attempt left, not a volume.
+	if _, err := os.Lstat(s.Path(name)); err == nil {
+		if err := s.sv.Delete(ctx, s.Path(name)); err != nil {
+			return c, fmt.Errorf("remove an earlier attempt: %w", err)
+		}
+	}
+	if err := cl.Clone(ctx, filepath.Join(s.standbyDir(name), c.Name), s.Path(name)); err != nil {
+		return c, fmt.Errorf("snapshot: %w", err)
+	}
+	if err := s.sync(name); err != nil {
+		return c, err
+	}
+	if err := s.writeMeta(Volume{Name: name, ID: c.VolumeID, OwnerNode: node, Generation: generation, CreatedAt: c.CreatedAt, Unprepared: c.Unprepared}); err != nil {
+		return c, err
+	}
+	return c, s.sync(name)
 }
