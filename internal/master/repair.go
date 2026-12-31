@@ -134,7 +134,7 @@ func repairWait(ops []operation.Operation) time.Duration {
 		if op.Caller == AutoscalerCaller {
 			continue // scaling says nothing about whether the repairs helped
 		}
-		if op.Caller != RepairCaller || !next.IsZero() && next.Sub(op.UpdatedAt) >= RepairReset {
+		if op.Caller != RepairCaller && op.Caller != GlobalCaller || !next.IsZero() && next.Sub(op.UpdatedAt) >= RepairReset {
 			break
 		}
 		if wait = max(2*wait, RepairDelay); wait >= RepairBackoff {

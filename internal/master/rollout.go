@@ -421,6 +421,9 @@ func (m *Master) reconcileCluster(now time.Time) error {
 	if err := m.repairBoxes(now); err != nil {
 		errs = append(errs, err)
 	}
+	if err := m.followNodes(now); err != nil {
+		errs = append(errs, fmt.Errorf("mode global: %w", err))
+	}
 	if err := m.refreshPending(now); err != nil {
 		errs = append(errs, err)
 	}
@@ -738,6 +741,7 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 	var members []deploy.Member
 	var failures []string
 	workloadsDone := true
+	idle := map[string]bool{} // workloads that are complete without an instance
 	for _, mb := range rec.Bundle.Members {
 		if mb.Kind == "Volume" {
 			mem, err := m.volumeMember(mb.Name, list)
@@ -758,6 +762,7 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 		}
 		members = append(members, mem)
 		workloadsDone = workloadsDone && done
+		idle[w.Name] = done && w.Spec.Global()
 	}
 	for _, c := range rec.Bundle.CronJobs {
 		mem := deploy.Member{Kind: "CronJob", Name: c.Name, Phase: string(operation.Succeeded), Reason: "scheduled"}
@@ -780,6 +785,9 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 	servicesDone := true
 	for _, s := range rec.Bundle.Services {
 		mem := m.serviceStatus(rec, s, all, nodes)
+		if idle[s.Spec.Workload] {
+			mem.Phase = string(operation.Succeeded) // maybe with no node for it now
+		}
 		servicesDone = servicesDone && mem.Phase == string(operation.Succeeded)
 		members = append(members, mem)
 	}
@@ -822,6 +830,21 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 	revs map[string]int64, nodes map[string]cluster.Node, silent map[string]bool, list []cluster.Node, now time.Time) (deploy.Member, string, bool, error) {
 
 	mem := deploy.Member{Kind: "Workload", Name: w.Name, Phase: string(operation.Running)}
+	var global globalNodes
+	if w.Spec.Global() {
+		var err error
+		if global, err = m.globalNodes(rec, w, list, all, silent, now); err != nil {
+			return mem, err.Error(), false, nil
+		}
+		if len(global.want) == 0 && !global.paused && !proven {
+			if m.unheard(list, now) {
+				mem.Reason = "waiting for the workers to report to this master"
+				return mem, "", false, nil
+			}
+			return mem, unschedulable(1, global.without), false, nil
+		}
+		w.Spec.Replicas = len(global.want) - global.silent
+	}
 	want := w.Spec.Replicas
 	home := placement(rec.Name, list)
 	var cur, old, gone []Assignment
@@ -831,6 +854,15 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 			continue
 		}
 		switch {
+		case w.Spec.Global() && silent[a.Node]:
+			// Nothing waits for its node. If that reports again, an outdated
+			// one is replaced there (followNodes).
+			if !a.retiring() && !rec.upToDate(a, w) {
+				if err := m.retire(a, revs[a.InstanceID], nodes, now); err != nil {
+					return mem, "", false, err
+				}
+			}
+		case global.held[a.Node] && !a.retiring():
 		case lost(a, silent):
 			// It takes no room, and nothing waits for it to stop: its node
 			// may never answer.
@@ -842,7 +874,7 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 			if !a.Stop {
 				leaving = a.InstanceID
 			}
-		case currentFor(a, w) && !a.Replace && a.APIAccess == rec.apiAccessFor(w.Name) &&
+		case rec.upToDate(a, w) &&
 			(len(a.Volumes) != 0 || (belongs(home, nodes[a.Node]) && !evicting(nodes[a.Node]))):
 			// A stateless instance on a draining or fenced node is replaced
 			// elsewhere like an outdated one; one with volumes stays with
@@ -887,7 +919,7 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 			readyOld++
 		}
 	}
-	mem.Reason = fmt.Sprintf("%d/%d ready", readyCur, want)
+	mem.Reason = fmt.Sprintf("%d/%d ready", readyCur, want) + global.note(w.Spec, nodes)
 	for _, a := range cur {
 		if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseStarting && s.Reason != "" {
 			mem.Reason += "; waiting for " + s.Reason
@@ -958,8 +990,8 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 		keep = append(keep, a)
 	}
 	old = keep
-	if rec.Name == IngressBox {
-		coveredFirst(old, cur, nodes)
+	if rec.Name == IngressBox || w.Spec.Global() {
+		coveredFirst(old, cur, nodes, global.want)
 	}
 	// Retire ready old instances while availability (ready instances, never
 	// counting stopping ones) stays at or above replicas-maxUnavailable.
@@ -974,6 +1006,11 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 	need := min(want-len(cur), max(room, 0))
 	if need > 0 {
 		mem2, failure, done, err := m.place(rec, w, cur, readyCur, need, list, all, mem, now)
+		if failure != "" && w.Spec.Global() && len(old)+stopping == 0 {
+			// Another Box took the room just now: the next step no longer
+			// counts that node.
+			return mem, "", false, nil
+		}
 		if failure == "" || len(old) > 0 || stopping > 0 {
 			if failure != "" {
 				mem2.Reason = mem.Reason + fmt.Sprintf("; no capacity to surge (maxSurge=%d, maxUnavailable=%d): %s", surge, maxUnavail, failure)
@@ -1038,6 +1075,9 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	placeFor(&req, rec.Name, list)
 	oneIngressPerNode(&req, rec.Name, w, fresh)
 	req.Running = running(rec.Name, w, fresh)
+	if w.Spec.Global() {
+		placeGlobal(&req, rec.Name, w, fresh)
+	}
 	fit := withAllocations(list, fresh)
 	if wait, failure, err := m.provisionVolumes(rec, req, fit, now); err != nil {
 		return mem, "", false, err

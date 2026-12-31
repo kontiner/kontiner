@@ -10,10 +10,7 @@ import (
 // HeartbeatGrace. For that long after the master started there are none: no
 // worker could report while it was down, so old heartbeats say nothing yet.
 func (m *Master) silentNodes(nodes map[string]cluster.Node) map[string]bool {
-	now := time.Now()
-	if m.clock != nil {
-		now = m.clock()
-	}
+	now := m.wallTime()
 	if now.Sub(m.started) <= HeartbeatGrace {
 		return nil
 	}

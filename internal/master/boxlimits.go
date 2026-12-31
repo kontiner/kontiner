@@ -296,7 +296,15 @@ func (m *Master) CheckBoxLimits(b *manifest.Bundle, strict bool) error {
 	if b, err = m.withAgents(b); err != nil {
 		return err
 	}
-	_, err = m.checkStorage(&rec.Bundle, b, l, strict, true)
+	rec.Name = b.Box
+	was, err := m.withGlobalCounts(rec, &rec.Bundle)
+	if err != nil {
+		return err
+	}
+	if b, err = m.withGlobalCounts(rec, b); err != nil {
+		return err
+	}
+	_, err = m.checkStorage(was, b, l, strict, true)
 	return err
 }
 

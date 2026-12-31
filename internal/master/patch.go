@@ -79,6 +79,9 @@ func (m *Master) patchWorkload(box, workload string, patch []byte, ifRevision in
 	}
 	i := -1
 	for j, w := range b.Workloads {
+		if w.Spec.Global() {
+			b.Workloads[j].Spec.Replicas = 0 // the master fills it in
+		}
 		if w.Name == workload {
 			i = j
 		}

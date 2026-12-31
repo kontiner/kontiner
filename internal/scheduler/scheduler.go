@@ -57,7 +57,7 @@ func Fit(n cluster.Node, req Request) (bool, string) {
 		return false, why
 	}
 	if req.OnePerNode && req.Taken[n.Name] {
-		return false, "has a replica already, and they use the same host ports"
+		return false, "has a replica already, and may have only one"
 	}
 	if n.Fenced {
 		return false, "node is fenced"

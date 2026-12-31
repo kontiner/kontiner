@@ -308,6 +308,9 @@ func (m *Master) candidate(id string, now time.Time) (c candidate, blocked strin
 		return c, "it is not of the current revision and is being replaced", nil
 	}
 	c.w = c.rec.Bundle.Workloads[i]
+	if c.w.Spec.Global() {
+		return c, "its workload has mode global: one instance on each node", nil
+	}
 	from := byName[a.Node]
 	if ok, why := from.Live(now, HeartbeatGrace); from.Fenced || !ok {
 		return c, cmp.Or(why, "node is fenced") + ": " + a.Node, nil

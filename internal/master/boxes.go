@@ -176,12 +176,21 @@ func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkL
 	if err != nil {
 		return n, err
 	}
+	// A node that joined counts on both sides, so that it does not make a Box
+	// exceed its limit by itself: that would block its repairs too.
+	was, err := m.withGlobalCounts(rec, &rec.Bundle)
+	if err != nil {
+		return n, err
+	}
+	if b, err = m.withGlobalCounts(rec, b); err != nil {
+		return n, err
+	}
 	b = lim.withDefaultLimits(&rec.Bundle, b)
 	// The agents of the plugins whose kinds the Box uses, as registered now.
 	if n.bundle, err = m.withAgents(b); err != nil {
 		return n, err
 	}
-	if n.sizes, err = m.checkStorage(&rec.Bundle, n.bundle, lim, strict, checkLimits); err != nil {
+	if n.sizes, err = m.checkStorage(was, n.bundle, lim, strict, checkLimits); err != nil {
 		return n, err
 	}
 	if n.standbys, err = m.checkStandbys(n.bundle, strict); err != nil {

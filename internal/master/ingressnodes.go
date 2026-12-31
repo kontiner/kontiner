@@ -59,9 +59,13 @@ func oneIngressPerNode(req *scheduler.Request, box string, w manifest.Named[mani
 }
 
 // coveredFirst puts the instances first that a ready one of cur has taken over
-// from on the same node, so that no node goes without during an update.
-func coveredFirst(old, cur []Assignment, nodes map[string]cluster.Node) {
+// from on the same node, so that no node goes without during an update. Those
+// on a node that is to have none, if want is given, come first too.
+func coveredFirst(old, cur []Assignment, nodes map[string]cluster.Node, want map[string]bool) {
 	covered := map[string]bool{}
+	for _, a := range old {
+		covered[a.Node] = want != nil && !want[a.Node]
+	}
 	for _, a := range cur {
 		covered[a.Node] = covered[a.Node] || ready(a, nodes)
 	}
