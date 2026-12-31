@@ -438,9 +438,10 @@ func (s *drainSim) result() (sdk.DrainPreview, error) {
 // workload is what happens to one workload; ok is false when that is nothing.
 func (s *drainSim) workload(b *simBox, name string, after map[string]Assignment) (w sdk.DrainWorkload, ok bool) {
 	w = sdk.DrainWorkload{Box: b.rec.Name, Workload: name, Revision: b.rec.Revision, Instances: []sdk.DrainInstance{}}
+	global := false
 	for _, x := range b.rec.Bundle.Workloads {
 		if x.Name == name {
-			w.Replicas = x.Spec.Replicas
+			w.Replicas, global = x.Spec.Replicas, x.Spec.Global()
 		}
 	}
 	placed := 0
@@ -474,7 +475,9 @@ func (s *drainSim) workload(b *simBox, name string, after map[string]Assignment)
 		i := sdk.DrainInstance{ID: id, Node: a.Node, Outcome: sdk.DrainMoves}
 		if placed--; placed < 0 {
 			i.Outcome, i.Reason = sdk.DrainStops, "no replacement: "+b.reason[name]
-			if w.Replicas == 0 {
+			if global {
+				i.Reason = "its workload has mode global: one instance on each node, and none moves to another"
+			} else if w.Replicas == 0 {
 				i.Reason = "the Box has no such workload, or no replicas of it"
 			}
 		}

@@ -257,8 +257,8 @@ What stood in the way:
 
 ### One instance on every node
 
-- [ ] A workload with `mode: global` has one instance on each node that fits, instead of a number of replicas. A separate field, because `replicas` is a number in manifests and the SDK.
-- A node that joins gets one by itself. On a cordoned node it stays, and it is never moved to another node.
+- [x] A workload with `mode: global` has one instance on each node that fits, instead of a number of replicas ([how](docs/deploy-box.md#one-instance-on-every-node)). A separate field, because `replicas` is a number in manifests and the SDK.
+- A node that joins gets one by itself. On a cordoned node it stays, without updates, and it is never moved to another node.
 - With tenants, only an operator can use it. Otherwise one customer could take room on every node.
 
 ### UDP

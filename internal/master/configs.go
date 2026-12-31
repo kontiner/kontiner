@@ -204,6 +204,9 @@ func (m *Master) withConfigs(b *manifest.Bundle, override *sdk.BoxConfig) (*mani
 	for i, w := range c.Workloads {
 		s := w.Spec
 		s.ConfigFiles, s.ConfigEnv = nil, nil
+		if s.Global() {
+			s.Replicas = 0 // of a stored bundle; nextState fills it in
+		}
 		for _, ref := range s.Configs {
 			if cfg := load(w.Name, ref.Ref); cfg != nil {
 				for _, k := range slices.Sorted(maps.Keys(cfg.Data)) {

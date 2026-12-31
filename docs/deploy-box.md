@@ -438,6 +438,26 @@ spec:
 - **Without either,** a new instance goes to the node with the fewest replicas of its workload, and then to the one with the most free CPU.
 - **Running instances stay** when the labels of their node change. They follow at the next change that replaces them, such as `kt rollout restart`.
 
+### One instance on every node
+
+For something that every node needs, such as an agent that reads its metrics, set `mode: global` instead of `replicas`:
+
+```yaml
+spec:
+  mode: global
+  nodeSelector: { disk: ssd }   # optional: only on nodes with these labels
+```
+
+- **A node that joins** gets an instance by itself, and so does one that gets the label, is uncordoned, or has room again. This is a new revision of the Box, because the number of instances is part of it.
+- **A node without room** gets none. `kt describe box` says so, and why. If no node fits at all, the update fails.
+- **An instance never moves to another node.** When its node is drained, it stops. When its node does not report, it is not replaced elsewhere, and updates do not wait for it.
+- **A cordoned node** keeps its instance, but does not get updates until it is uncordoned.
+- **Updates** start the new instance beside the old one, node by node, so a node needs room for both. Without that room, or when two cannot run at once, set `rollout: { maxSurge: 0, maxUnavailable: 1 }`: the old one stops first.
+- **Not possible with it:** `replicas`, volumes, horizontal scaling, `whenNodeLost`, `nodePreference`, and use in a CronJob.
+- **With a limit on the Box**, each node counts as one replica. A node that joins still gets its instance if that exceeds the limit.
+
+Workloads do not run on the dedicated system worker, so `mode: global` leaves it out too.
+
 ### When a node is gone
 
 The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer. With most replicas on the lost node, some requests find none that works in those tries: with 3 of 4 there, 4% failed in a test, until the 30 seconds were over.

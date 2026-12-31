@@ -140,7 +140,9 @@ func autoscaleKey(rec BoxRecord, workload string, replicas int) string {
 func declaredReplicas(b *manifest.Bundle) map[string]int {
 	out := make(map[string]int, len(b.Workloads))
 	for _, w := range b.Workloads {
-		out[w.Name] = w.Spec.Replicas
+		if out[w.Name] = w.Spec.Replicas; w.Spec.Global() {
+			out[w.Name] = 0 // a stored bundle has the number of nodes
+		}
 	}
 	return out
 }

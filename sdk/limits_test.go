@@ -40,6 +40,7 @@ func TestWorkloadLimits(t *testing.T) {
 		"only a minimum":     {manifest.WorkloadSpec{Scaling: manifest.Scaling{MinReplicas: 1}}, sdk.ScalingHorizontal},
 		"only a maximum":     {manifest.WorkloadSpec{Scaling: manifest.Scaling{MaxReplicas: 3}}, sdk.ScalingHorizontal},
 		"only a target":      {manifest.WorkloadSpec{Scaling: manifest.Scaling{TargetCPUUtilization: 0.5}}, sdk.ScalingHorizontal},
+		"global":             {manifest.WorkloadSpec{Replicas: 3, Mode: manifest.ModeGlobal}, sdk.ScalingManual},
 		"vertical recommend": {manifest.WorkloadSpec{Replicas: 1, Scaling: manifest.Scaling{Mode: "verticalRecommend"}}, sdk.ScalingVerticalRecommend},
 	} {
 		for _, pids := range []int64{0, 128} {
@@ -49,6 +50,9 @@ func TestWorkloadLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := boxOf(t, string(raw))
+			if w.Mode != x.spec.Mode {
+				t.Errorf("%s: mode %q", name, w.Mode)
+			}
 			if w.ScalingMode != x.mode || w.PIDs != pids || w.Limits != (sdk.Resources{CPUMillis: 1000, MemBytes: 128 << 20}) {
 				t.Errorf("%s: mode %q, pids %d, limits %+v", name, w.ScalingMode, w.PIDs, w.Limits)
 			}

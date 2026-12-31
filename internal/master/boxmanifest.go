@@ -25,6 +25,10 @@ func (m *Master) Manifest(box string) (BoxManifest, error) {
 	b := rec.Bundle
 	b.Workloads = slices.Clone(b.Workloads)
 	for i := range b.Workloads {
+		if b.Workloads[i].Spec.Global() {
+			b.Workloads[i].Spec.Replicas = 0
+			continue
+		}
 		if n, ok := rec.DeclaredReplicas[b.Workloads[i].Name]; ok {
 			b.Workloads[i].Spec.Replicas = n
 		}
