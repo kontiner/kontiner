@@ -55,7 +55,7 @@ func ValidateSecret(update sdk.SecretUpdate) error {
 }
 
 func (m *Master) secretCipher(create bool) (cipher.AEAD, error) {
-	p := filepath.Join(filepath.Dir(pkiDir(m.DataDir)), "secrets.key")
+	p := secretsKeyPath(m.DataDir)
 	key, err := os.ReadFile(p)
 	if create && errors.Is(err, os.ErrNotExist) {
 		if err = m.createSecretKey(p); err != nil {

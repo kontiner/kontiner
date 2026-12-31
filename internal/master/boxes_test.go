@@ -160,10 +160,11 @@ func TestOfflineCommandsWhileServing(t *testing.T) {
 	defer m.Close()
 	m.Nodes.Register(cluster.Node{Name: "w1"})
 	// Identities and tokens can be issued while the master holds the state.
-	a, err := OpenAuthority(dir)
+	a, err := OpenAdmin(dir, StoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer a.Close()
 	if _, _, err := a.CA.IssueClient("ci", "kontiner:deployers"); err != nil {
 		t.Error(err)
 	}

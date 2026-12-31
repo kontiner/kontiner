@@ -43,6 +43,7 @@ Usage:
   kt master serve       Run the HTTPS API (mTLS)
   kt master user create Issue an operator, deployer, or monitoring identity
   kt master user rotate|revoke  Replace or revoke an identity (also: user revoked)
+  kt master keys request  Copy the keys of a master to a new one (also: export, import)
   kt master backup      Write a verified copy of the control-plane state
   kt master restore     Restore the state from a backup (master stopped)
   kt node token create  Issue a worker enrollment token
@@ -156,7 +157,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func runMaster(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: kt master <init|serve|join-system-worker|user create|rotate|revoke|revoked|backup|restore>")
+		fmt.Fprintln(stderr, "Usage: kt master <init|serve|join-system-worker|user create|rotate|revoke|revoked|keys request|export|import|backup|restore>")
 		return 2
 	}
 	switch args[0] {
@@ -168,6 +169,8 @@ func runMaster(args []string, stdout, stderr io.Writer) int {
 		return runMasterJoinSystemWorker(args[1:], stdout, stderr)
 	case "user":
 		return runMasterUser(args[1:], stdout, stderr)
+	case "keys":
+		return runMasterKeys(args[1:], stdout, stderr)
 	case "backup":
 		return runMasterBackup(args[1:], stdout, stderr)
 	case "restore":
@@ -227,14 +230,21 @@ func runNode(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "/var/lib/kontiner", "master data directory")
 	ttl := fs.Duration("ttl", time.Hour, "token validity")
+	storeOpts := etcdFlags(fs)
 	if err := fs.Parse(args[2:]); err != nil {
 		return 2
 	}
-	m, err := master.OpenAuthority(*dataDir)
+	so, err := storeOpts()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	m, err := master.OpenAdmin(*dataDir, so)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	defer m.Close()
 	token, err := m.IssueEnrollmentToken(*ttl)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

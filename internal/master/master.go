@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/savana-id/kontiner/internal/hpa"
@@ -17,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,10 +102,9 @@ func pkiDir(dataDir string) string     { return filepath.Join(dataDir, "master",
 func tokensPath(dataDir string) string { return filepath.Join(dataDir, "master", "tokens.json") }
 func statePath(dataDir string) string  { return filepath.Join(dataDir, "master", "state.json") }
 
-// OpenAuthority loads only the CA and the enrollment token store, without
-// the control-plane state, so offline commands (issuing identities and
-// tokens) work while `master serve` holds the state. The token store has its
-// own cross-process lock. Bootstrap must have run first.
+// OpenAuthority loads only the CA, without the control-plane state, so that
+// commands on the master host can issue identities while `master serve` holds
+// the state. Bootstrap must have run first. See OpenAdmin for more.
 func OpenAuthority(dataDir string) (*Master, error) {
 	authority, existed, err := ca.LoadFrom(pkiDir(dataDir))
 	if errors.Is(err, fs.ErrPermission) {
@@ -117,7 +118,30 @@ func OpenAuthority(dataDir string) (*Master, error) {
 			"Run it on the master host, with --data-dir if they are elsewhere (the installer uses /var/lib/kontiner-master). "+
 			"Only a new cluster needs `kt master init`", pkiDir(dataDir))
 	}
-	return &Master{DataDir: dataDir, CA: authority, Tokens: enroll.NewStore(tokensPath(dataDir)), Version: version.Version}, nil
+	return &Master{DataDir: dataDir, CA: authority, Version: version.Version}, nil
+}
+
+// OpenAdmin is OpenAuthority with the state too, whether or not the master
+// runs (OpenAdminState): for tokens and keys. Close it.
+func OpenAdmin(dataDir string, o StoreOptions) (*Master, error) {
+	m, err := OpenAuthority(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(o.EtcdEndpoints) == 0 && !store.EmbeddedRunning(etcdDir(dataDir)) {
+		if _, err := os.Stat(etcdDir(dataDir)); errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("no state in %s: with an external etcd, pass the same --etcd-* options as to kt master serve", etcdDir(dataDir))
+		}
+		if err := asOwner(dataDir); err != nil {
+			return nil, err
+		}
+	}
+	kv, err := OpenAdminState(dataDir, o)
+	if err != nil {
+		return nil, err
+	}
+	m.KV, m.Tokens, m.Nodes = kv, enroll.NewStore(kv), cluster.NewNodeRegistry(kv)
+	return m, nil
 }
 
 // Close releases the control-plane state (and its single-writer lock).
@@ -242,6 +266,10 @@ func RestoreChecked(dataDir string, o StoreOptions, r io.Reader, ro RestoreOptio
 	if err := beginRestoreHold(kv, res.Epoch, time.Now()); err != nil {
 		return res, fmt.Errorf("restored, but the restore hold was not recorded: %w", err)
 	}
+	// A token that was used after the backup must not work again.
+	if err := enroll.NewStore(kv).Clear(); err != nil {
+		return res, fmt.Errorf("restored, but the enrollment tokens of the backup are still valid: %w", err)
+	}
 	if ro.NewHost {
 		if res.LostVolumes, err = releaseSystemWorker(kv); err != nil {
 			return res, fmt.Errorf("restored, but the old system worker is still registered: %w", err)
@@ -302,7 +330,7 @@ func openState(dataDir string, o StoreOptions) (*store.EtcdKV, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrateFileState(dataDir, kv); err != nil {
+	if err := errors.Join(migrateFileState(dataDir, kv), migrateFileTokens(dataDir, kv)); err != nil {
 		kv.Close()
 		return nil, err
 	}
@@ -352,9 +380,30 @@ func migrateFileState(dataDir string, kv *store.EtcdKV) error {
 	return os.Remove(marker)
 }
 
+// migrateFileTokens moves the enrollment tokens of a master that kept them in
+// master/tokens.json into the state, once.
+func migrateFileTokens(dataDir string, kv store.KV) error {
+	path := tokensPath(dataDir)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var tokens []enroll.Token
+	if err := json.Unmarshal(raw, &tokens); err != nil {
+		return fmt.Errorf("move %s into etcd: %w", path, err)
+	}
+	tokens = slices.DeleteFunc(tokens, func(t enroll.Token) bool { return time.Now().After(t.ExpiresAt) })
+	if err := enroll.NewStore(kv).Add(tokens); err != nil {
+		return fmt.Errorf("move %s into etcd: %w", path, err)
+	}
+	return os.Rename(path, path+".moved-to-etcd")
+}
+
 // Bootstrap prepares the master data directory, loading the cluster CA if one
-// exists or creating and persisting it otherwise, and opens the enrollment
-// token store. It is idempotent: a second call reuses the existing CA.
+// exists or creating and persisting it otherwise, and opens the state. It is idempotent: a second call reuses the existing CA.
 func Bootstrap(dataDir string) (*Master, error) { return BootstrapWith(dataDir, StoreOptions{}) }
 
 // BootstrapWith is Bootstrap with the control-plane store o selects.
@@ -364,6 +413,9 @@ func BootstrapWith(dataDir string, o StoreOptions) (*Master, error) {
 		return nil, err
 	}
 	created := false
+	if !existed && o.Peers != nil && (o.Peers.Existing || len(o.Peers.Members) > 1) {
+		return nil, fmt.Errorf("no cluster CA in %s: one of several masters needs the keys of the others (kt master keys)", pkiDir(dataDir))
+	}
 	if !existed {
 		authority, err = ca.Generate(caCommonName)
 		if err != nil {
@@ -391,7 +443,7 @@ func BootstrapWith(dataDir string, o StoreOptions) (*Master, error) {
 		started:    time.Now(),
 		DataDir:    dataDir,
 		CA:         authority,
-		Tokens:     enroll.NewStore(tokensPath(dataDir)),
+		Tokens:     enroll.NewStore(kv),
 		Nodes:      cluster.NewNodeRegistry(kv),
 		Operations: operation.NewStore(kv),
 		KV:         kv,

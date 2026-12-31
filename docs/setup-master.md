@@ -122,9 +122,9 @@ sudo kt master user create alice --role operator --data-dir "$master_dir" --out 
 sudo chown -R "$USER" ./alice
 ```
 
-Tokens are single-use, for a [worker node](setup-worker.md). The token store
-(`master/tokens.json`) keeps the owner of the data directory even when you
-create a token as root, so the master can still read it. Copy the `alice`
+Tokens are single-use, for a [worker node](setup-worker.md). The master must
+be running, or the command must run as its user. With an external etcd, add
+the same `--etcd-*` options that `kt master serve` has. Copy the `alice`
 directory to the operator's machine, then install the CLI with
 `install.sh --server https://ADDRESS:9433 --credentials ./alice`
 ([Install the CLI](../README.md#3-install-the-cli)). For CI, create a separate
@@ -311,7 +311,8 @@ kt restore status      # the post-restore hold (see below)
   - stateless workloads run as usual.
 
   Each worker confirms once it is in line: no instance missing from the restored state is still running or holding a volume, and the worker reports the volume copies it holds. The hold lifts automatically once every unfenced node has confirmed and its copies match the restored state. `kt restore status` shows the nodes being waited on and any conflicts, for example a volume copy on two nodes, or a copy on a node other than the recorded owner. Resolve conflicts (keep the newest copy, delete the others), fence nodes that are gone so they are not waited on, or release the hold with `kt restore release --force` after checking.
-- Keep separate backups of the CA (`master/pki`), enrollment tokens (`master/tokens.json`), and the Secret encryption key (`master/secrets.key`, if present).
+- **Join tokens** are part of the state, with their secrets hashed. A restore deletes them all, because one that was used after the backup would work again: create new ones.
+- Keep separate backups of the CAs (`master/pki`) and the Secret encryption key (`master/secrets.key`, if present).
 
 Schedule backups of etcd, Vault, and the registry separately. Test control plane restores in isolation. See the recovery section in [DESIGN.md](../DESIGN.md).
 
@@ -322,4 +323,5 @@ A cluster has one master. Several masters are [planned](../PLAN.md#several-maste
 - **While the master is down,** applications keep running, workers keep forwarding traffic, and Traefik keeps its routes. Nothing can be deployed, scaled, or repaired, and an instance that ends is not started again until the master is back.
 - **Never run two masters on the same state.** With an external etcd nothing prevents it: both would run the controllers and the scheduler, and place instances twice.
 - **An external etcd cluster** (`--etcd-endpoints`) protects the stored state against the loss of an etcd member. It does not make the master itself redundant. Back it up with etcd's own tools.
+- **The keys can be copied to another master already,** which the coming clusters of masters need. `kt master keys request` on the new host shows a public key, `kt master keys export` on the master encrypts the keys for it, and `kt master keys import` takes them. They are the keys of the cluster CA, of the CA of the etcd members, and of the Secrets. A second master with them must not run yet (see above).
 - **To recover from the loss of the master host,** keep [backups](backup.md) on another machine.

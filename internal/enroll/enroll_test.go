@@ -2,16 +2,17 @@ package enroll
 
 import (
 	"errors"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/savana-id/kontiner/internal/store"
 )
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	return NewStore(filepath.Join(t.TempDir(), "tokens.json"))
+	return NewStore(store.NewMemKV())
 }
 
 func TestIssueAndRedeem(t *testing.T) {
@@ -80,20 +81,20 @@ func TestRedeemMalformed(t *testing.T) {
 }
 
 func TestPersistAcrossStores(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tokens.json")
-	s1 := NewStore(path)
+	kv := store.NewMemKV()
+	s1 := NewStore(kv)
 	tokenString, _, err := s1.Issue(time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A fresh store over the same file sees and can redeem the token.
-	s2 := NewStore(path)
+	// Another master over the same state sees and can redeem the token.
+	s2 := NewStore(kv)
 	if _, err := s2.Redeem(tokenString, "worker-a"); err != nil {
 		t.Errorf("redeem via reopened store: %v", err)
 	}
 }
 
-// TestConcurrentRedeemExactlyOnce ensures the lock + atomic save keep a token
+// TestConcurrentRedeemExactlyOnce ensures that the compare-and-swap keeps a token
 // one-time even when many goroutines redeem it at once.
 func TestConcurrentRedeemExactlyOnce(t *testing.T) {
 	s := newStore(t)
@@ -127,4 +128,41 @@ func cut(s string) (string, string, bool) {
 		}
 	}
 	return s, "", false
+}
+
+func TestPruneAddClear(t *testing.T) {
+	s := newStore(t)
+	base := time.Now()
+	s.now = func() time.Time { return base }
+	old, _, _ := s.Issue(time.Hour)
+	redeemed, rec, _ := s.Issue(time.Hour)
+	if _, err := s.Redeem(redeemed, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add([]Token{rec}); err != nil { // as it was before
+		t.Fatal(err)
+	}
+	if _, err := s.Redeem(redeemed, "b"); !errors.Is(err, ErrRedeemed) {
+		t.Errorf("adding a token made it valid again: %v", err)
+	}
+	base = base.Add(2 * time.Hour)
+	if _, _, err := s.Issue(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Redeem(old, "a"); !errors.Is(err, ErrExpired) {
+		t.Errorf("%v, want ErrExpired", err)
+	}
+	base = base.Add(keepExpired + 2*time.Hour)
+	if _, _, err := s.Issue(time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := s.List(); err != nil || len(all) != 1 {
+		t.Errorf("%d tokens left, want the last one: %v", len(all), err)
+	}
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := s.List(); len(all) != 0 {
+		t.Errorf("not cleared: %v", all)
+	}
 }
