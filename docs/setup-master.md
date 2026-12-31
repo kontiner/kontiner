@@ -318,7 +318,7 @@ Schedule backups of etcd, Vault, and the registry separately. Test control plane
 
 ## One master per cluster
 
-A cluster has one master. Several masters are [planned](../PLAN.md#several-masters), not built.
+A cluster has one master, which is the default. [Several masters](#several-masters) can share the state already, but workers and `kt` know one address only, so for now they do not make the API survive the loss of a host.
 
 - **While the master is down,** applications keep running, workers keep forwarding traffic, and Traefik keeps its routes. Nothing can be deployed, scaled, or repaired, and an instance that ends is not started again until the master is back.
 - **A second master on the same external etcd waits.** One master leads, with a lease in etcd. The other one answers no API request and changes nothing. It takes over at once when the leader stops, and about 10 seconds after a crash. Workers and `kt` still know one address only, so do not build on this yet.
@@ -326,3 +326,41 @@ A cluster has one master. Several masters are [planned](../PLAN.md#several-maste
 - **An external etcd cluster** (`--etcd-endpoints`) protects the stored state against the loss of an etcd member. It does not make the master itself redundant. Back it up with etcd's own tools.
 - **The keys can be copied to another master already,** which the coming clusters of masters need. `kt master keys request` on the new host shows a public key, `kt master keys export` on the master encrypts the keys for it, and `kt master keys import` takes them. They are the keys of the cluster CA, of the CA of the etcd members, and of the Secrets. A second master with an etcd of its own must not run with them: it would be another cluster with the same identity.
 - **To recover from the loss of the master host,** keep [backups](backup.md) on another machine.
+
+## Several masters
+
+**Not finished:** when another master takes over, workers and `kt` still ask the address of the old one ([plan](../PLAN.md#several-masters)). What works today is that the state is on several hosts, and that another master goes on with it.
+
+Three masters, each with its embedded etcd, survive the loss of one, and five the loss of two. One leads. It alone answers the API. The others wait. In a test on three hosts, another one led about 12 seconds after the leader was killed or cut off.
+
+They reach each other on TCP port 9436, which you choose below. Open it between the masters only. The traffic is encrypted, and only a master with the keys of the cluster gets in.
+
+1. **Give the first master a name and an address** for the others, in `KONTINER_MASTER_EXTRA_ARGS` of `/etc/kontiner/master.env`, and restart it. It keeps its state:
+
+   ```sh
+   KONTINER_MASTER_EXTRA_ARGS=--etcd-name m1 --etcd-address 10.0.0.1:9436
+   ```
+
+2. **Copy its keys to the new host.** Each command shows the next one. Run them as the user of the master, with `--data-dir`:
+
+   ```sh
+   kt master keys request                              # on the new host
+   kt master keys export --to age1... --out master.keys  # on the first one
+   kt master keys import --from master.keys --ca-sha256 sha256:...  # on the new host
+   ```
+
+3. **Add it on the first master,** and start the new one with the options that this shows:
+
+   ```sh
+   kt master member add m2 --address 10.0.0.2:9436
+   # kt master serve --etcd-name m2 --etcd-address 10.0.0.2:9436 --etcd-join m1=10.0.0.1:9436
+   ```
+
+4. Do the same for a third one. With two masters, losing either stops the control plane.
+
+`install.sh` does not set up a second master yet: start it with `kt master serve` in a unit of your own.
+
+- **`kt master member list`** shows the masters and which one leads.
+- **A master is lost for good:** `kt master member remove m2` on another one, then add a new one. A host that comes back after that needs an empty data directory.
+- **Without a majority,** nothing can be changed, and applications keep running. When the others are gone for good, stop the master that is left, run `kt master member reset --others-are-gone`, and start it without the `--etcd-*` options. It goes on alone with the state that it has. **Others that still run would be a second cluster that places the same instances,** so stop them first.
+- **To restore a backup,** stop all masters, reset one of them, restore there, and add the others again with empty data directories.

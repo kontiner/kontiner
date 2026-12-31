@@ -1,6 +1,7 @@
 package master
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -70,45 +71,103 @@ func pairOf(t *testing.T, certPEM, keyPEM []byte, err error) *tls.Certificate {
 }
 
 func TestEtcdMembers(t *testing.T) {
-	addrs := freePorts(t, 3)
+	addrs := freePorts(t, 4)
 	members := map[string]string{"m1": addrs[0], "m2": addrs[1], "m3": addrs[2]}
-	dirs := map[string]string{}
-	etcdCA, err := ca.Generate(etcdCACommonName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name := range members {
-		dirs[name] = t.TempDir()
-		if err := etcdCA.SaveTo(etcdPKIDir(dirs[name])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	type opened struct {
-		name string
-		kv   *store.EtcdKV
-		err  error
-	}
-	open := func(name string) opened {
-		kv, err := openState(dirs[name], StoreOptions{Peers: &EtcdPeers{Name: name, Listen: members[name], Members: members}})
-		return opened{name, kv, err}
-	}
-	got := make(chan opened, 3)
-	for name := range members {
-		go func() { got <- open(name) }()
-	}
+	dirs := map[string]string{"m1": t.TempDir(), "m2": t.TempDir(), "m3": t.TempDir()}
 	kvs := map[string]*store.EtcdKV{}
-	for range members {
-		o := <-got
-		if o.err != nil {
-			t.Fatalf("%s: %v", o.name, o.err)
-		}
-		kvs[o.name] = o.kv
-	}
 	defer func() {
 		for _, kv := range kvs {
 			kv.Close()
 		}
 	}()
+	open := func(name string, join map[string]string) error {
+		kv, err := openState(dirs[name], StoreOptions{Peers: &EtcdPeers{Name: name, Address: members[name], Join: join}})
+		if err == nil {
+			kvs[name] = kv
+		}
+		return err
+	}
+	list := func(name string) string {
+		t.Helper()
+		ms, err := kvs[name].Members()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range ms {
+			out = append(out, fmt.Sprintf("%s=%s,%v", m.Name, m.Address, m.Voting))
+		}
+		return strings.Join(out, " ")
+	}
+
+	// It starts as the only one, without an address, and has data.
+	first, err := openState(dirs["m1"], StoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Put("node/old", []byte("1"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.AddMember("m2", addrs[1]); err == nil || !strings.Contains(err.Error(), "no address for others yet") {
+		t.Errorf("add to one that cannot be reached: %v", err)
+	}
+	first.Close()
+	if err := open("m1", nil); err != nil {
+		t.Fatal(err)
+	}
+	etcdCA, _, err := ca.LoadFrom(etcdPKIDir(dirs["m1"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// One that is added and never starts stops nothing.
+	if _, err := kvs["m1"].AddMember("gone", addrs[3]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kvs["m1"].Put("node/meanwhile", []byte("1"), 0); err != nil {
+		t.Fatalf("a member that did not start stops the others: %v", err)
+	}
+	if _, err := kvs["m1"].AddMember("m2", addrs[1]); err == nil || !strings.Contains(err.Error(), "has not joined yet") {
+		t.Errorf("a second one at the same time: %v", err)
+	}
+	if _, err := kvs["m1"].RemoveMember(addrs[3]); err != nil {
+		t.Fatal(err)
+	}
+	join := map[string]string{}
+	for _, name := range []string{"m2", "m3"} {
+		if err := open(name, map[string]string{"m1": addrs[0]}); err == nil || !strings.Contains(err.Error(), "kt master keys") {
+			t.Fatalf("%s without keys: %v", name, err)
+		}
+		if err := etcdCA.SaveTo(etcdPKIDir(dirs[name])); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // asked again, it answers the same
+			ms, err := kvs["m1"].AddMember(name, members[name])
+			if err != nil {
+				t.Fatal(err)
+			}
+			clear(join)
+			for _, m := range ms {
+				join[m.Name] = m.Address
+			}
+		}
+		if err := open(name, join); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if it, err := kvs[name].Get("node/old"); err != nil || string(it.Value) != "1" {
+			t.Fatalf("%s has not the state: %v", name, err)
+		}
+	}
+	want := fmt.Sprintf("m1=%s,true m2=%s,true m3=%s,true", addrs[0], addrs[1], addrs[2])
+	if got := list("m2"); got != want {
+		t.Errorf("members %s\nwant    %s", got, want)
+	}
+	if _, err := kvs["m1"].AddMember("m3", addrs[3]); err == nil || !strings.Contains(err.Error(), "a member already") {
+		t.Errorf("a name twice: %v", err)
+	}
+	if _, err := kvs["m1"].RemoveMember("m1"); err == nil {
+		t.Error("it removed itself")
+	}
 
 	rev, err := kvs["m1"].Put("node/a", []byte("1"), 0)
 	if err != nil {
@@ -154,7 +213,7 @@ func TestEtcdMembers(t *testing.T) {
 	}
 
 	// A certificate that is due is replaced while the member runs.
-	p := &EtcdPeers{Name: "m1", Listen: addrs[0], Members: members}
+	p := &EtcdPeers{Name: "m1", Address: addrs[0]}
 	if _, err := p.prepare(dirs["m1"], time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -183,26 +242,75 @@ func TestEtcdMembers(t *testing.T) {
 	if _, err := kvs["m1"].Put("node/b", []byte("1"), 0); err != nil {
 		t.Fatalf("with two of three: %v", err)
 	}
-	back := open("m3")
-	if back.err != nil {
-		t.Fatal(back.err)
+	if err := open("m3", nil); err != nil { // it has joined before
+		t.Fatal(err)
 	}
-	kvs["m3"] = back.kv
-	if it, err := back.kv.Get("node/b"); err != nil || string(it.Value) != "1" {
+	if it, err := kvs["m3"].Get("node/b"); err != nil || string(it.Value) != "1" {
 		t.Errorf("after a restart: %+v %v", it, err)
+	}
+
+	// The lease works through a member that does not lead etcd too, and one
+	// that is removed while it waits gives up.
+	if err := kvs["m2"].Lead(context.Background(), "m2", nil); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := kvs["m3"].Leader(); err != nil || l != "m2" {
+		t.Errorf("leader %q %v", l, err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- kvs["m3"].Lead(context.Background(), "m3", nil) }()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := kvs["m1"].RemoveMember("m3"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-waited:
+		if !errors.Is(err, store.ErrEtcdUnavailable) || !strings.Contains(err.Error(), "no member any more") {
+			t.Errorf("removed: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("a removed member waits on")
+	}
+
+	// Two are left, and one of them is lost for good.
+	for _, name := range []string{"m3", "m2", "m1"} {
+		kvs[name].Close()
+		delete(kvs, name)
+	}
+	if _, err := openState(dirs["m1"], StoreOptions{}); err == nil || !strings.Contains(err.Error(), "one of several") {
+		t.Errorf("opened without its address: %v", err)
+	}
+	if err := ResetMembers(dirs["m1"]); err != nil {
+		t.Fatal(err)
+	}
+	kv, err := openState(dirs["m1"], StoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kvs["m1"] = kv
+	if it, err := kv.Get("node/b"); err != nil || string(it.Value) != "1" {
+		t.Errorf("after a reset: %+v %v", it, err)
+	}
+	if ms, err := kv.Members(); err != nil || len(ms) != 1 || ms[0].Address != "" {
+		t.Errorf("after a reset: %+v %v", ms, err)
 	}
 }
 
 func TestEtcdPeersRefuse(t *testing.T) {
-	good := map[string]string{"m1": "127.0.0.1:1", "m2": "127.0.0.1:2"}
+	peers := func(name, addr string, join map[string]string) StoreOptions {
+		return StoreOptions{Peers: &EtcdPeers{Name: name, Address: addr, Join: join}}
+	}
+	external := peers("m1", "127.0.0.1:1", nil)
+	external.EtcdEndpoints = []string{"http://127.0.0.1:1"}
 	for _, tc := range []struct {
 		o    StoreOptions
 		want string
 	}{
-		{StoreOptions{Peers: &EtcdPeers{Name: "m1", Listen: "127.0.0.1:1", Members: good, Existing: true}}, "copy it from another master"},
-		{StoreOptions{Peers: &EtcdPeers{Name: "m9", Listen: "127.0.0.1:1", Members: good}}, "m9"},
-		{StoreOptions{Peers: &EtcdPeers{Name: "m1", Listen: "nowhere", Members: good}}, "peer address"},
-		{StoreOptions{EtcdEndpoints: []string{"http://127.0.0.1:1"}, Peers: &EtcdPeers{}}, "members of its own"},
+		{peers("m2", "127.0.0.1:1", map[string]string{"m1": "127.0.0.1:2"}), "kt master keys"},
+		{peers("m=1", "127.0.0.1:1", nil), "want a word"},
+		{peers("m1", "nowhere", nil), "must be host:port"},
+		{peers("m1", "0.0.0.0:9436", nil), "no address that other masters can reach"},
+		{external, "members of its own"},
 	} {
 		kv, err := openState(t.TempDir(), tc.o)
 		if err == nil {

@@ -190,14 +190,17 @@ func etcdDir(dataDir string) string { return filepath.Join(dataDir, "master", "e
 type StoreOptions struct {
 	EtcdEndpoints []string
 	EtcdTLS       *tls.Config
-	// Peers makes the embedded etcd one of several. Nil: it is the only one.
+	// Peers lets other masters join the embedded etcd. Nil: it is alone.
 	Peers *EtcdPeers
 }
 
 func (o StoreOptions) etcd(dataDir string) (store.EtcdOptions, error) {
 	eo := store.EtcdOptions{Dir: etcdDir(dataDir), Endpoints: o.EtcdEndpoints, TLS: o.EtcdTLS}
 	if o.Peers == nil {
-		return eo, nil
+		if len(o.EtcdEndpoints) > 0 {
+			return eo, nil
+		}
+		return eo, alone(dataDir)
 	}
 	if len(o.EtcdEndpoints) > 0 {
 		return eo, errors.New("an external etcd has members of its own")
@@ -448,7 +451,7 @@ func BootstrapWith(dataDir string, o StoreOptions) (*Master, error) {
 		return nil, err
 	}
 	created := false
-	if !existed && o.Peers != nil && (o.Peers.Existing || len(o.Peers.Members) > 1) {
+	if !existed && o.Peers != nil && len(o.Peers.Join) > 0 {
 		return nil, fmt.Errorf("no cluster CA in %s: one of several masters needs the keys of the others (kt master keys)", pkiDir(dataDir))
 	}
 	if !existed {
@@ -460,6 +463,9 @@ func BootstrapWith(dataDir string, o StoreOptions) (*Master, error) {
 			return nil, err
 		}
 		created = true
+	}
+	if err := mustJoin(dataDir, o); err != nil {
+		return nil, err
 	}
 	// The control-plane state lives in etcd: embedded in this process for a
 	// single master, or an external cluster.

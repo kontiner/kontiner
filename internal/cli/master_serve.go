@@ -34,6 +34,7 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 	workers := fs.Int("controller-workers", 8, "how many Boxes the controller rolls out at once")
 	systemd := fs.Bool("systemd", false, "notify a systemd Type=notify service when the API is ready")
 	storeOpts := etcdFlags(fs)
+	peerOpts := peerFlags(fs)
 	hosts := fs.String("advertise", "", "comma-separated DNS names and IPs workers use to reach the API (required)")
 	publicListen := fs.String("public-listen", "", "also serve operators and CI outside the private network on this address (off by default; see docs/setup-master.md)")
 	publicAddr := fs.String("public-address", "", "with --public-listen: the master's public IPv4 or IPv6 address, as clients dial it (no DNS name)")
@@ -74,6 +75,14 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	if so.Peers, err = peerOpts(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	leadName := names[0]
+	if so.Peers != nil {
+		leadName = so.Peers.Name
+	}
 	m, err := master.BootstrapWith(*dataDir, so)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -93,7 +102,7 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 		}
 	})
-	err = m.Lead(ctx, names[0], func(leader string) {
+	err = m.Lead(ctx, leadName, func(leader string) {
 		fmt.Fprintf(stdout, "master %s leads: waiting to take over\n", leader)
 	})
 	waited.Stop()

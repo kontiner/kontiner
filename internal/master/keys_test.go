@@ -71,6 +71,12 @@ func TestCopyMasterKeys(t *testing.T) {
 	if _, err := ImportKeys(to, bytes.NewReader(b.Bytes()), fp); err != nil {
 		t.Fatal(err)
 	}
+	for what, o := range map[string]StoreOptions{"alone": {}, "with an address": {Peers: &EtcdPeers{Name: "m2", Address: "127.0.0.1:1"}}} {
+		if m, err := BootstrapWith(to, o); err == nil || !strings.Contains(err.Error(), "has not joined it") {
+			m.Close()
+			t.Errorf("%s, it started a cluster of its own: %v", what, err)
+		}
+	}
 	for _, name := range []string{"secrets.key", "pki/ca.key", "pki/ca.crt", "pki/etcd/ca.key", "pki/etcd/ca.crt"} {
 		a, aerr := os.ReadFile(filepath.Join(from, "master", name))
 		c, cerr := os.ReadFile(filepath.Join(to, "master", name))
@@ -95,8 +101,8 @@ func TestCopyMasterKeys(t *testing.T) {
 }
 
 func TestOneOfSeveralNeedsKeys(t *testing.T) {
-	m, err := BootstrapWith(t.TempDir(), StoreOptions{Peers: &EtcdPeers{Name: "m1", Listen: "127.0.0.1:1",
-		Members: map[string]string{"m1": "127.0.0.1:1", "m2": "127.0.0.1:2"}}})
+	m, err := BootstrapWith(t.TempDir(), StoreOptions{Peers: &EtcdPeers{Name: "m1", Address: "127.0.0.1:1",
+		Join: map[string]string{"m2": "127.0.0.1:2"}}})
 	if err == nil || !strings.Contains(err.Error(), "kt master keys") {
 		m.Close()
 		t.Errorf("made a CA of its own: %v", err)

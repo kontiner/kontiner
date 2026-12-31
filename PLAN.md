@@ -234,13 +234,13 @@ An instance whose process ends is replaced. One that ran and no longer answered 
 Today there is one. While it is down, applications keep running, but nothing can be deployed, scaled, or repaired.
 
 - [x] **Correct the master guide,** which read as if several masters already worked. It now says [what one master means](docs/setup-master.md#one-master-per-cluster).
-- [ ] **Three or five masters,** each with embedded etcd, form one etcd cluster. Three survive the loss of one. One master stays the default.
+- [x] **Three or five masters,** each with embedded etcd, form one etcd cluster ([how](docs/setup-master.md#several-masters)). Three survive the loss of one. One master stays the default, and a running one can grow into several. A new one has no vote until it has caught up, so one that never starts stops nothing. Tried on three hosts: with the leader killed, and with its network cut, another one led after about 12 seconds.
 - [ ] **Every master answers the API.** Workers and `kt` know all addresses and try the next one, so no shared address is needed.
 - [x] **One leader runs the controllers and the scheduler.** It holds a lease of 10 seconds in etcd. When it stops, another master takes over at once, and after a crash once the lease has ended. Every write of the leader is a transaction that also requires its lease, so an old leader that was only slow changes nothing, and it ends. Only the leader answers the API so far. It already protects two masters on one external etcd. A single master with its embedded etcd has no lease.
 
 What stands in the way today:
 
-- [x] Embedded etcd was built for one member. It can now be one of several, which talk over mutual TLS. Their certificates come from a CA of their own, because a member can change the whole state: no certificate of a worker or an operator gets in. Nothing uses this yet: `kt master serve` has no option for it.
+- [x] Embedded etcd was built for one member. It can now be one of several, which talk over mutual TLS. Their certificates come from a CA of their own, because a member can change the whole state: no certificate of a worker or an operator gets in.
 - [x] The join tokens were a file on the master's disk. They are in etcd now, where a token works once even if two masters get it at the same time.
 - [x] The private keys of the CAs and the key that encrypts Secrets are files too, and each master needs them. `kt master keys request`, `export`, and `import` copy them, encrypted for the one new master. They never go through etcd.
 - Workers hear of changes through a feed in the memory of one master. Each master must follow etcd instead.
