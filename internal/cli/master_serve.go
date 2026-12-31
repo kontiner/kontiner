@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/savana-id/kontiner/internal/ca"
 	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/master"
+	"github.com/savana-id/kontiner/internal/masters"
 	"github.com/savana-id/kontiner/internal/store"
 )
 
@@ -79,9 +82,15 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	leadName := names[0]
+	if *workers < 1 {
+		fmt.Fprintln(stderr, "kt master serve: --controller-workers must be at least 1")
+		return 2
+	}
+	self := master.NewAddress(names[0], names, *listen, publicIP, *publicListen)
 	if so.Peers != nil {
-		leadName = so.Peers.Name
+		self.Name = so.Peers.Name
+	} else if self.API != "" {
+		self.Name, _, _ = net.SplitHostPort(self.API)
 	}
 	m, err := master.BootstrapWith(*dataDir, so)
 	if err != nil {
@@ -91,6 +100,27 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 	defer m.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer ln.Close()
+	var pln net.Listener
+	if publicIP != nil {
+		if pln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", *publicListen); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer pln.Close()
+	}
+	if so.Peers != nil && self.API == "" {
+		fmt.Fprintln(stderr, "other masters, workers, and kt cannot find this master: it needs a --listen address and an --advertise name that they can reach")
+	}
+	if err := m.Announce(self); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	ready := func() error { return nil }
 	if *systemd {
 		ready = sync.OnceValue(notifySystemdReady)
@@ -102,9 +132,15 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 		}
 	})
-	err = m.Lead(ctx, leadName, func(leader string) {
+	pass := m.NewPassThrough(self.Name)
+	pass.Serve(ln, false)
+	if pln != nil {
+		pass.Serve(pln, true)
+	}
+	err = m.Lead(ctx, self.Name, func(leader string) {
 		fmt.Fprintf(stdout, "master %s leads: waiting to take over\n", leader)
 	})
+	pass.Stop()
 	waited.Stop()
 	if errors.Is(err, context.Canceled) {
 		return 0
@@ -113,13 +149,44 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	// Connections that other masters pass through end here, so the certificate
+	// names them all, and is due when they change.
+	var all atomic.Pointer[[]master.Address]
+	all.Store(&[]master.Address{})
+	var certDue, publicCertDue atomic.Bool
+	first := make(chan struct{})
+	go func() {
+		once := sync.OnceFunc(func() { close(first) })
+		defer once()
+		m.WatchAddresses(ctx, 3*time.Second, func(as []master.Address) {
+			all.Store(&as)
+			certDue.Store(true)
+			publicCertDue.Store(true)
+			once()
+		})
+	}()
+	select {
+	case <-first:
+	case <-time.After(5 * time.Second):
+	}
+	list := func(public bool) func() []string {
+		return func() []string { return master.ServerURLs(*all.Load(), public) }
+	}
 	tlsCfg, err := api.RenewingTLSConfig(m.CA, func(now time.Time) ([]byte, []byte, error) {
-		certPEM, keyPEM, issued, err := m.APIServerCert(names, now)
+		hosts := slices.Clone(names)
+		for _, a := range *all.Load() {
+			for _, h := range a.Hosts {
+				if !slices.Contains(hosts, h) {
+					hosts = append(hosts, h)
+				}
+			}
+		}
+		certPEM, keyPEM, issued, err := m.APIServerCert(hosts, now)
 		if issued {
-			fmt.Fprintf(stdout, "issued API server certificate for %s\n", strings.Join(names, ", "))
+			fmt.Fprintf(stdout, "issued API server certificate for %s\n", strings.Join(hosts, ", "))
 		}
 		return certPEM, keyPEM, err
-	}, nil)
+	}, &certDue, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -130,47 +197,38 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	requests, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
+	base := func(net.Listener) context.Context { return requests }
 	var public *http.Server
 	if publicIP != nil {
 		ptls, err := api.PublicRenewingTLSConfig(m.CA, func(now time.Time) ([]byte, []byte, error) {
-			certPEM, keyPEM, issued, err := m.PublicServerCert(publicIP, now)
+			var others []string
+			for _, a := range *all.Load() {
+				if h, _, err := net.SplitHostPort(a.Public); err == nil && h != publicIP.String() {
+					others = append(others, h)
+				}
+			}
+			certPEM, keyPEM, issued, err := m.PublicServerCert(publicIP, others, now)
 			if issued {
-				fmt.Fprintf(stdout, "issued public API server certificate for %s\n", publicIP)
+				fmt.Fprintf(stdout, "issued public API server certificate for %s\n", strings.Join(append([]string{publicIP.String()}, others...), ", "))
 			}
 			return certPEM, keyPEM, err
-		}, nil)
+		}, &publicCertDue, nil)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		public = &http.Server{
-			Handler: server.PublicHandler(handler, *publicMaxLife), TLSConfig: ptls,
-			ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second,
+			Handler: masters.WithHeader(server.PublicHandler(handler, *publicMaxLife), list(true)), TLSConfig: ptls,
+			BaseContext: base, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second,
 			IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
 		}
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	defer ln.Close()
-	var pln net.Listener
-	if public != nil {
-		if pln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", *publicListen); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		defer pln.Close()
-	}
 	srv := &http.Server{
-		Handler: handler, TLSConfig: tlsCfg,
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second,
+		Handler: masters.WithHeader(handler, list(false)), TLSConfig: tlsCfg,
+		BaseContext: base, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second,
 		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
-	}
-	if *workers < 1 {
-		fmt.Fprintln(stderr, "kt master serve: --controller-workers must be at least 1")
-		return 2
 	}
 	if err := ready(); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -198,6 +256,9 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 	case <-ctx.Done():
 		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		// Workers wait up to 20 seconds in a request for something new. The next
+		// master cannot lead before they have gone.
+		defer time.AfterFunc(time.Second, endRequests).Stop()
 		if public != nil {
 			_ = public.Shutdown(shut)
 		}

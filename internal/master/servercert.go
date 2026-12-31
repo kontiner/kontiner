@@ -24,13 +24,14 @@ func (m *Master) APIServerCert(hosts []string, now time.Time) (certPEM, keyPEM [
 }
 
 // PublicServerCert is APIServerCert for the public listener: a separate
-// certificate (pki/api-public.crt) naming only the public IP, so the
+// certificate (pki/api-public.crt) naming only the public IPs, of this master
+// and of others, so the
 // private names of the master are not published.
-func (m *Master) PublicServerCert(publicIP net.IP, now time.Time) (certPEM, keyPEM []byte, issued bool, err error) {
+func (m *Master) PublicServerCert(publicIP net.IP, others []string, now time.Time) (certPEM, keyPEM []byte, issued bool, err error) {
 	if publicIP == nil {
 		return nil, nil, false, errors.New("master: the public listener needs the master's public IP")
 	}
-	return m.serverCert("api-public", []string{publicIP.String()}, now)
+	return m.serverCert("api-public", append([]string{publicIP.String()}, others...), now)
 }
 
 func (m *Master) serverCert(base string, hosts []string, now time.Time) (certPEM, keyPEM []byte, issued bool, err error) {

@@ -20,8 +20,9 @@ const certCheckEvery = time.Hour
 type CertSource func(now time.Time) (certPEM, keyPEM []byte, err error)
 
 // RenewingTLSConfig is TLSConfig for a listener that keeps its certificate
-// current while it runs. now is nil outside tests.
-func RenewingTLSConfig(authority *ca.CA, source CertSource, now func() time.Time) (*tls.Config, error) {
+// current while it runs. Setting due makes it ask source at the next
+// handshake (nil: once an hour only). now is nil outside tests.
+func RenewingTLSConfig(authority *ca.CA, source CertSource, due *atomic.Bool, now func() time.Time) (*tls.Config, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -34,7 +35,7 @@ func RenewingTLSConfig(authority *ca.CA, source CertSource, now func() time.Time
 	if err != nil {
 		return nil, err
 	}
-	c := &renewingCert{authority: authority, source: source, now: now, checked: at.Round(0)}
+	c := &renewingCert{authority: authority, source: source, due: due, now: now, checked: at.Round(0)}
 	c.current.Store(&cfg.Certificates[0])
 	// GetCertificate is not called for a client that names no server (one
 	// that dials an IP address) while Certificates is set.
@@ -44,8 +45,8 @@ func RenewingTLSConfig(authority *ca.CA, source CertSource, now func() time.Time
 
 // PublicRenewingTLSConfig is RenewingTLSConfig for the public listener (see
 // PublicTLSConfig).
-func PublicRenewingTLSConfig(authority *ca.CA, source CertSource, now func() time.Time) (*tls.Config, error) {
-	cfg, err := RenewingTLSConfig(authority, source, now)
+func PublicRenewingTLSConfig(authority *ca.CA, source CertSource, due *atomic.Bool, now func() time.Time) (*tls.Config, error) {
+	cfg, err := RenewingTLSConfig(authority, source, due, now)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +56,7 @@ func PublicRenewingTLSConfig(authority *ca.CA, source CertSource, now func() tim
 type renewingCert struct {
 	authority *ca.CA
 	source    CertSource
+	due       *atomic.Bool
 	now       func() time.Time
 	current   atomic.Pointer[tls.Certificate]
 
@@ -70,7 +72,7 @@ func (c *renewingCert) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	}
 	defer c.mu.Unlock()
 	now := c.now().Round(0)
-	if since := now.Sub(c.checked); since >= 0 && since < certCheckEvery {
+	if since := now.Sub(c.checked); since >= 0 && since < certCheckEvery && (c.due == nil || !c.due.Swap(false)) {
 		return c.current.Load(), nil
 	}
 	c.checked = now

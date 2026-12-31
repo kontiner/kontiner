@@ -23,6 +23,7 @@ type renewEnv struct {
 	clock atomic.Int64 // Unix seconds
 	calls atomic.Int32
 	fail  atomic.Bool
+	due   atomic.Bool
 }
 
 func (e *renewEnv) now() time.Time { return time.Unix(e.clock.Load(), 0) }
@@ -42,7 +43,7 @@ func newRenewEnv(t *testing.T, public bool) *renewEnv {
 			return nil, nil, errors.New("disk full")
 		}
 		if public {
-			c, k, _, err := m.PublicServerCert(net.ParseIP("127.0.0.1"), now)
+			c, k, _, err := m.PublicServerCert(net.ParseIP("127.0.0.1"), nil, now)
 			return c, k, err
 		}
 		c, k, _, err := m.APIServerCert([]string{"localhost", "127.0.0.1"}, now)
@@ -52,7 +53,7 @@ func newRenewEnv(t *testing.T, public bool) *renewEnv {
 	if public {
 		config = PublicRenewingTLSConfig
 	}
-	cfg, err := config(m.CA, source, e.now)
+	cfg, err := config(m.CA, source, &e.due, e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +162,21 @@ func TestServerCertificateCheckedAtMostHourly(t *testing.T) {
 	}
 	if n := e.calls.Load(); n != 3 {
 		t.Errorf("a clock set back is not checked again: %d reads", n)
+	}
+}
+
+// Such as when another master joins, whose name the certificate needs.
+func TestServerCertDue(t *testing.T) {
+	e := newRenewEnv(t, false)
+	for _, want := range []int64{1, 2, 2} { // 1 is from the start
+		if _, err := e.dial("localhost"); err != nil {
+			t.Fatal(err)
+		}
+		if got := int64(e.calls.Load()); got != want {
+			t.Errorf("asked %d times, want %d", got, want)
+		}
+		if want == 1 {
+			e.due.Store(true)
+		}
 	}
 }
