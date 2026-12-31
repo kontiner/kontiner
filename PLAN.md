@@ -292,7 +292,7 @@ To decide:
 
 ### To fix
 
-- [ ] **Do not scale down without history.** A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Count the 5 minutes from the first evaluation, and scale down only after that. Scaling up stays immediate.
+- [x] **Do not scale down without history.** Fixed and tested on 31 December 2026, not merged. A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Now the 5 minutes count from the first complete samples, and again after 5 minutes without them. Scaling up stays immediate.
 
 ### Not there yet
 
