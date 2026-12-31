@@ -237,6 +237,9 @@ type Scaling struct {
 // replicas or minReplicas when that is higher.
 func (s WorkloadSpec) Autoscale() (Scaling, bool) {
 	sc := s.Scaling
+	if s.Global() {
+		return sc, false
+	}
 	switch sc.Mode {
 	case "manual", "verticalRecommend":
 		return sc, false
@@ -306,6 +309,9 @@ const (
 type WorkloadSpec struct {
 	Image    string `yaml:"image" json:"image"`
 	Replicas int    `yaml:"replicas" json:"replicas"`
+	// Mode ModeGlobal runs one instance on each node that fits, instead of
+	// a number of replicas. The master then keeps that number in Replicas.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	// Command replaces the image's ENTRYPOINT, and Args its CMD. Setting
 	// Command alone drops the image's CMD too.
 	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
@@ -409,10 +415,16 @@ func Warnings(b *Bundle) []string {
 	return out
 }
 
+// ModeGlobal is the WorkloadSpec.Mode of one instance on each node.
+const ModeGlobal = "global"
+
+// Global reports whether the workload has one instance on each node.
+func (s WorkloadSpec) Global() bool { return s.Mode == ModeGlobal }
+
 // ReplaceLost reports whether an instance is replaced when its node stops
-// reporting.
+// reporting. One of mode global is not: it belongs to that node.
 func (s WorkloadSpec) ReplaceLost() bool {
-	return len(s.Volumes) == 0 && s.WhenNodeLost != WhenLostWait
+	return !s.Global() && len(s.Volumes) == 0 && s.WhenNodeLost != WhenLostWait
 }
 
 // ServiceSpec is a private Service.
@@ -1066,8 +1078,8 @@ func validateCronJob(c Named[CronJobSpec], members map[string]bool, p *problems)
 	if len(j.Volumes) > 0 {
 		p.add(at, "job.volumes are not supported yet: a volume has a single writer, its Workload")
 	}
-	if j.Readiness != nil || j.Liveness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" {
-		p.add(at, "job takes no readiness, liveness, init, scaling, rollout, progressDeadline, or whenNodeLost")
+	if j.Readiness != nil || j.Liveness != nil || j.Init != nil || j.Scaling != (Scaling{}) || j.Rollout != (Rollout{}) || j.ProgressDeadline != "" || j.WhenNodeLost != "" || j.Mode != "" {
+		p.add(at, "job takes no readiness, liveness, init, scaling, rollout, progressDeadline, whenNodeLost, or mode")
 	}
 	j.Replicas = 1
 	checkWorkload(at+" job", j, members, p)
@@ -1317,11 +1329,12 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 		p.add(at, "whenNodeLost must be replace or wait")
 	}
 	validateNodeLabels(at, s, p)
+	validateMode(at, s, p)
 	surge, unavail := s.Rollout.Surge(), s.Rollout.Unavailable()
 	switch {
 	case surge < 0 || unavail < 0:
 		p.add(at, "rollout.maxSurge and rollout.maxUnavailable must not be negative")
-	case surge == 0 && unavail == 0 && len(s.Volumes) == 0 && s.Replicas > 0:
+	case surge == 0 && unavail == 0 && len(s.Volumes) == 0 && (s.Replicas > 0 || s.Global()):
 		p.add(at, "rollout.maxSurge and rollout.maxUnavailable cannot both be 0: the update could never progress")
 	case unavail > s.Replicas && s.Replicas > 0:
 		p.add(at, "rollout.maxUnavailable must not exceed replicas")
@@ -1401,5 +1414,31 @@ func validateNodeLabels(at string, s WorkloadSpec, p *problems) {
 				p.add(at, "%s: %v", f.name, err)
 			}
 		}
+	}
+}
+
+func validateMode(at string, s WorkloadSpec, p *problems) {
+	switch s.Mode {
+	case "":
+		return
+	case ModeGlobal:
+	default:
+		p.add(at, "mode %q must be %s, or left out for a number of replicas", s.Mode, ModeGlobal)
+		return
+	}
+	if s.Replicas != 0 {
+		p.add(at, "replicas cannot be set with mode global: it runs one instance on each node")
+	}
+	if len(s.Volumes) > 0 {
+		p.add(at, "volumes cannot be used with mode global: a volume is on one node and has a single writer")
+	}
+	if s.Scaling.Mode == "horizontal" || s.Scaling.MinReplicas != 0 || s.Scaling.MaxReplicas != 0 || s.Scaling.TargetCPUUtilization != 0 {
+		p.add(at, "horizontal scaling cannot be used with mode global: the nodes decide the number of instances")
+	}
+	if s.WhenNodeLost != "" {
+		p.add(at, "whenNodeLost cannot be set with mode global: an instance is never moved to another node")
+	}
+	if len(s.NodePreference) > 0 {
+		p.add(at, "nodePreference cannot be used with mode global: it runs on every node, or on those of nodeSelector")
 	}
 }

@@ -361,3 +361,31 @@ func TestNodeLabels(t *testing.T) {
 		t.Errorf("in a CronJob: %v", err)
 	}
 }
+
+func TestModeGlobal(t *testing.T) {
+	m := "    - {kind: Workload, name: web}\n"
+	doc := func(extra string) string {
+		return strings.Replace(box(m)+workload("web", extra), "  replicas: 2\n", "", 1)
+	}
+	b, err := Parse(strings.NewReader(doc("  mode: global\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := b.Workloads[0].Spec
+	s.Replicas = 3 // as the master stores it
+	if _, scales := s.Autoscale(); !s.Global() || scales || s.ReplaceLost() {
+		t.Errorf("global %v, scales %v, replaced when lost %v", s.Global(), scales, s.ReplaceLost())
+	}
+	for extra, want := range map[string]string{
+		"  mode: all\n":                                   `mode "all" must be global`,
+		"  mode: global\n  replicas: 2\n":                 "replicas cannot be set",
+		"  mode: global\n  whenNodeLost: replace\n":       "whenNodeLost cannot be set",
+		"  mode: global\n  nodePreference: {a: b}\n":      "nodePreference cannot be used",
+		"  mode: global\n  scaling: {mode: horizontal}\n": "horizontal scaling cannot be used",
+		"  mode: global\n  rollout: {maxSurge: 0}\n":      "cannot both be 0",
+	} {
+		expectProblem(t, extra, doc(extra), want)
+	}
+	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    mode: global\n    image:", 1)
+	expectProblem(t, "in a CronJob", job, "or mode")
+}

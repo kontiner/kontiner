@@ -341,6 +341,9 @@ func (c *Controller) converge(ctx context.Context, key string, w *workload, stat
 	}
 	sort.Strings(live)
 	replicas := w.spec.Spec.Replicas
+	if w.spec.Spec.Global() {
+		replicas = 1 // there is only this node
+	}
 	for len(live) > replicas {
 		id := live[len(live)-1]
 		live = live[:len(live)-1]

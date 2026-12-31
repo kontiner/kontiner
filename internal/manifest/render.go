@@ -32,6 +32,7 @@ func Render(b *Bundle) ([]byte, error) {
 			return
 		}
 		dropEmptyScaling(&n)
+		dropGlobalReplicas(&n)
 		failed = enc.Encode(struct {
 			APIVersion string     `yaml:"apiVersion"`
 			Kind       string     `yaml:"kind"`
@@ -128,6 +129,23 @@ func dropEmptyScaling(n *yaml.Node) {
 			n.Content = append(n.Content[:i:i], n.Content[i+2:]...)
 			return
 		}
+	}
+}
+
+// dropGlobalReplicas removes the replicas of a workload with mode global,
+// which a manifest cannot set.
+func dropGlobalReplicas(n *yaml.Node) {
+	replicas, global := -1, false
+	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+		switch n.Content[i].Value {
+		case "replicas":
+			replicas = i
+		case "mode":
+			global = n.Content[i+1].Value == ModeGlobal
+		}
+	}
+	if global && replicas >= 0 {
+		n.Content = append(n.Content[:replicas:replicas], n.Content[replicas+2:]...)
 	}
 }
 
