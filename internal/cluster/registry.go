@@ -103,6 +103,19 @@ func (r *NodeRegistry) SetIngress(name string, on bool) (Node, error) {
 	return r.update(name, func(n *Node) error { n.Ingress = on; return nil })
 }
 
+// Reset makes a node look as if it never ran, for a new host that takes its
+// place. It returns the node as it was.
+func (r *NodeRegistry) Reset(name string) (Node, error) {
+	var was Node
+	_, err := r.update(name, func(n *Node) error {
+		was = *n
+		n.LastHeartbeat, n.Volumes, n.VolumeUsage, n.Usage = time.Time{}, nil, nil, nil
+		n.Fenced, n.FenceInfo = false, nil
+		return nil
+	})
+	return was, err
+}
+
 // SetDrain marks a node draining (also unschedulable). The controller evicts
 // its instances; this only records intent.
 func (r *NodeRegistry) SetDrain(name string, draining bool) (Node, error) {

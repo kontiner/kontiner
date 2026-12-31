@@ -294,7 +294,7 @@ func TestRestoreRefusesAgentsThatCannotHold(t *testing.T) {
 	if _, err := Restore(dir, bytes.NewReader(raw)); !errors.Is(err, ErrRestoreUnsafe) {
 		t.Fatalf("restore with an old agent: %v", err)
 	}
-	epoch, err := RestoreChecked(dir, StoreOptions{}, bytes.NewReader(raw), RestoreOptions{Force: true})
+	res, err := RestoreChecked(dir, StoreOptions{}, bytes.NewReader(raw), RestoreOptions{Force: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestRestoreRefusesAgentsThatCannotHold(t *testing.T) {
 	}
 	defer m.Close()
 	hs, err := m.RestoreHoldStatus()
-	if err != nil || !hs.Active || hs.Hold.Epoch != epoch {
+	if err != nil || !hs.Active || hs.Hold.Epoch != res.Epoch {
 		t.Errorf("hold after restore: %+v %v", hs, err)
 	}
 }
