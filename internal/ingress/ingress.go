@@ -47,6 +47,10 @@ func Validate(rules []Rule) error {
 	return err
 }
 
+// Host returns a hostname as rules are compared by it: in lower case and without
+// a trailing dot.
+func Host(h string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), ".")) }
+
 // normalize lower-cases and trims hostnames, validates every field's format,
 // enforces one TLS reference per host, and rejects duplicate host+path. It
 // returns the normalized rules.
@@ -55,7 +59,7 @@ func normalize(rules []Rule) ([]Rule, error) {
 	seen := map[string]bool{}
 	tlsByHost := map[string]string{}
 	for _, r := range rules {
-		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.Host), "."))
+		host := Host(r.Host)
 		if !hostRE.MatchString(host) {
 			return nil, fmt.Errorf("%w: bad host %q", ErrInvalid, r.Host)
 		}

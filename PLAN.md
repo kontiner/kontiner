@@ -80,7 +80,7 @@ The goal is a cluster on which someone can sell hosting to customers who do not 
 2. [ ] **Roles,** beside the operator, who controls the whole cluster. A tenant admin does everything in the tenant's Boxes, with delete, `exec`, and Secrets. A tenant deployer deploys, rolls back, and reads logs. The Platform role, for a hosting platform on top of Kontiner, creates tenants, sets quotas, and acts for any tenant, but cannot touch nodes or system Boxes. Its actions are logged with the tenant.
 3. [ ] **Quotas.** Limits per tenant on CPU, memory, disk, Boxes, instances, and operations, on top of the [limits per Box](#resource-limits-per-box), also while several rollouts run at once. The short overlap of old and new instances during a rollout does not count, but is limited. Lowering a quota stops nothing that runs.
 4. [ ] **Network.** A Service cannot be shared with a Box of another tenant. Instances of a tenant may reach the internet, but not the nodes, private networks, cloud metadata addresses, or port 25. Only an operator can make an exception, per tenant.
-5. [ ] **Hostnames and public ports.** A hostname or NodePort has one owner. Hostname conflicts are checked only within one Box today, so two Boxes can claim the same hostname.
+5. [ ] **Hostnames and public ports.** A hostname or NodePort has one owner. Built for Boxes: a hostname with its path, and a NodePort, belong to one Box. Left: a whole hostname belongs to one tenant, whatever the path.
 6. **Shared nodes.** Tenants share the nodes. There are no nodes for a single tenant in this plan.
 
 ### Risk of shared nodes
@@ -88,6 +88,13 @@ The goal is a cluster on which someone can sell hosting to customers who do not 
 Containers use runc and share the kernel of their node, and all map to the same range of host user IDs. A flaw in the kernel can let one tenant reach another. The plan accepts this for tenants who trust each other.
 
 The rule in [SECURITY.md](SECURITY.md#security-considerations) stays: do not run code of tenants who do not trust each other on the same node. Before Kontiner is offered for that, this needs a security review and a decision on more isolation, such as a range of user IDs for each tenant, gVisor, or Kata Containers.
+
+### To decide
+
+- [ ] **How the names are stored** (KON-13.1). Everything that is kept by Box name gets the tenant: Boxes, revisions, volumes, Secrets, Configs, instance IDs, and the DNS names inside a Box.
+  1. *`default` stays as it is* (recommended). Boxes of the tenant `default` keep their keys, volume names, instance IDs, and DNS names. Only other tenants get a prefix. Nothing is moved, no instance restarts, and going back to an older version works until there is a second tenant.
+  2. *Everything moves* to `default/NAME`. One rule for all, but every volume and key is renamed on the first start, and an older version cannot read it after that.
+- [ ] **When to start.** Recommended: after the long run (KON-7.8), because it touches every part that the run is to prove.
 
 ### Order
 
@@ -315,7 +322,7 @@ Decided on 31 December 2026:
 
 Not decided whether to build these.
 
-- [ ] A load test on a real cluster, up and down. The tests use made-up CPU numbers.
+- [x] A load test on a real cluster, up and down. On two lab nodes, 400 requests per second for 90 seconds, then 10: from 2 to 6 replicas within 15 seconds, and back to 2 about 5 minutes after the load dropped. None of 41,088 requests failed, and the slowest took 97 ms.
 - [ ] Scaling on memory or on the number of requests. Only CPU counts today.
 - [ ] Scaling to zero.
 - [ ] The waiting times in the manifest. They are fixed today.

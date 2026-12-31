@@ -84,6 +84,10 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, id Identity) {
 		invalidManifest(w, err)
 		return
 	}
+	if err := s.M.CheckHostnames(b); err != nil {
+		invalidManifest(w, err)
+		return
+	}
 	if r.URL.Query().Get("dryRun") == "true" {
 		reply := map[string]any{"box": b.Box, "members": b.Members, "valid": true}
 		if r.URL.Query().Get("preview") == "true" {

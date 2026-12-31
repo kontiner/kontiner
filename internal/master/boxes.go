@@ -211,6 +211,9 @@ func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkL
 	if err = m.checkSelectors(&rec.Bundle, n.bundle); err != nil {
 		return n, err
 	}
+	if err = m.checkHostnames(&rec.Bundle, n.bundle); err != nil {
+		return n, err
+	}
 	if n.digest, _, err = digest(n.bundle); err != nil {
 		return n, err
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -69,8 +70,8 @@ type BoxStatus struct {
 	// Events is what happened to the Box, oldest first.
 	Events []BoxEvent `json:"events"`
 	// Warnings are about its volumes (nearly full, without their size, or
-	// without a current standby copy), and about workloads that scale without
-	// an Autoscaler.
+	// without a current standby copy), about workloads that scale without an
+	// Autoscaler, and about hostnames that another Box has too.
 	Warnings []string `json:"warnings,omitempty"`
 	// Limits is nil when the Box has none.
 	Limits *BoxLimitsStatus `json:"limits,omitempty"`
@@ -132,7 +133,11 @@ func (m *Master) GetBoxStatus(box string) (BoxStatus, error) {
 	if out.Warnings, err = m.volumeWarnings(rec.Bundle.Volumes); err != nil {
 		return BoxStatus{}, err
 	}
-	out.Warnings = append(out.Warnings, scalingWarnings(&rec.Bundle)...)
+	hosts, err := m.hostnameWarnings(&rec.Bundle)
+	if err != nil {
+		return BoxStatus{}, err
+	}
+	out.Warnings = slices.Concat(out.Warnings, scalingWarnings(&rec.Bundle), hosts)
 	all, _, err := m.assignments()
 	if err != nil {
 		return BoxStatus{}, err
