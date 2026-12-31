@@ -10,6 +10,9 @@ import (
 // extracted, so a partial or interrupted pull is never treated as present.
 const readyMarker = ".ready"
 
+// pulledMarker is on an image that came from a registry (see Cache.Prune).
+const pulledMarker = ".pulled"
+
 // Cache is a content-addressed store of image rootfs keyed by digest, rooted
 // at a worker's images directory. Each digest maps to one directory holding
 // an extracted rootfs.
@@ -71,6 +74,11 @@ func (s *Staging) RootfsDir() string { return filepath.Join(s.dir, "rootfs") }
 
 // SaveConfig stores the image config with the staged rootfs.
 func (s *Staging) SaveConfig(cfg Config) error { return writeConfig(s.dir, cfg) }
+
+// MarkPulled records that a registry has the image, so Prune may remove it.
+func (s *Staging) MarkPulled() error {
+	return os.WriteFile(filepath.Join(s.dir, pulledMarker), nil, 0o600)
+}
 
 // Discard removes the staging directory.
 func (s *Staging) Discard() { _ = os.RemoveAll(s.dir) }

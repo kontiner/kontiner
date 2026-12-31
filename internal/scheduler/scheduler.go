@@ -75,7 +75,9 @@ func Fit(n cluster.Node, req Request) (bool, string) {
 	if n.Draining {
 		return false, "node is draining"
 	}
-	if n.DiskPressure {
+	// A workload whose volumes are here can run nowhere else, and a new
+	// instance of it takes little more space.
+	if n.DiskPressure && !holdsAll(n, req.RequiredVolumes) {
 		return false, "node is under disk pressure"
 	}
 	if req.Arch != "" && n.Arch != req.Arch {
@@ -105,6 +107,15 @@ func Fit(n cluster.Node, req Request) (bool, string) {
 		return false, fmt.Sprintf("insufficient disk: need %d, have %d bytes", req.DiskBytes, n.FreeDiskBytes)
 	}
 	return true, ""
+}
+
+func holdsAll(n cluster.Node, volumes []string) bool {
+	for _, v := range volumes {
+		if !n.HasVolume(v) {
+			return false
+		}
+	}
+	return len(volumes) > 0
 }
 
 // Unschedulable records a replica that could not be placed, with the reason

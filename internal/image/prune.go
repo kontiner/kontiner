@@ -16,11 +16,14 @@ type PruneResult struct {
 }
 
 // Prune frees disk under pressure (DESIGN.md: clean unreferenced cache). It
-// removes committed images whose digest is not in referenced, and partial
+// removes committed images whose digest is not in referenced and that were
+// pulled from a registry, and partial
 // extractions older than partialGrace: staging directories of interrupted
 // pulls, and digest entries without a ready marker left by older agents. A
 // staging directory younger than the grace may be a pull in progress and is
-// kept. Referenced images are never removed.
+// kept. Referenced images are never removed, and neither are those that were
+// imported: nothing could bring them back. An image from before the agent
+// recorded this counts as imported.
 func (c Cache) Prune(referenced map[Digest]bool, partialGrace time.Duration, now time.Time) (PruneResult, error) {
 	var res PruneResult
 	algos, err := os.ReadDir(c.root)
@@ -55,6 +58,9 @@ func (c Cache) Prune(referenced map[Digest]bool, partialGrace time.Duration, now
 				continue
 			}
 			if c.Has(d) {
+				if _, err := os.Stat(filepath.Join(dir, pulledMarker)); err != nil {
+					continue
+				}
 				size := dirSize(dir)
 				if err := c.Remove(d); err != nil {
 					errs = append(errs, err)

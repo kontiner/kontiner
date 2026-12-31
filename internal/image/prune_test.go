@@ -18,6 +18,9 @@ func put(t *testing.T, c Cache, hex string, size int) Digest {
 	if err := os.WriteFile(filepath.Join(st.RootfsDir(), "blob"), make([]byte, size), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.MarkPulled(); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Commit(d); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +45,11 @@ func TestPruneKeepsReferencedAndFreshPartials(t *testing.T) {
 	c := NewCache(t.TempDir())
 	used := put(t, c, "a", 100)
 	unused := put(t, c, "b", 1000)
+	// Imported, or from an older agent: nothing could bring it back.
+	imported := put(t, c, "d", 1000)
+	if err := os.Remove(filepath.Join(c.Dir(imported), pulledMarker)); err != nil {
+		t.Fatal(err)
+	}
 	stale := staged(t, c, 500) // interrupted pull
 	fresh := staged(t, c, 50)  // pull in progress
 	// An incomplete digest entry from an older agent.
@@ -63,6 +71,9 @@ func TestPruneKeepsReferencedAndFreshPartials(t *testing.T) {
 	}
 	if !c.Has(used) {
 		t.Error("referenced image removed")
+	}
+	if !c.Has(imported) {
+		t.Error("imported image removed")
 	}
 	if c.Has(unused) || len(res.Removed) != 1 || res.Removed[0] != unused {
 		t.Errorf("unreferenced image not removed: %+v", res)
