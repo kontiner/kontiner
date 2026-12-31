@@ -28,6 +28,8 @@ type WorkloadSummary struct {
 	Limits   cluster.Resources `json:"limits"`
 	// LastOOM stays after the instance is replaced; nil when none was reported.
 	LastOOM *OOMKill `json:"lastOOM,omitempty"`
+	// Recommendation is nil until there is a day of measurements.
+	Recommendation *ResourceAdvice `json:"recommendation,omitempty"`
 }
 
 // amounts returns requests or limits as numbers, 0 for one that is not set.
@@ -228,13 +230,14 @@ func (m *Master) ListWorkloads() ([]WorkloadSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	advice := m.advice()
 	out := []WorkloadSummary{}
 	instances := s.byBox()
 	for _, rec := range s.boxes {
 		for _, w := range rec.Bundle.Workloads {
 			ws := WorkloadSummary{Box: rec.Name, Name: w.Name, Image: w.Spec.Image, Replicas: w.Spec.Replicas, Revision: rec.Revision,
 				Requests: amounts(w.Spec.Resources.Requests), Limits: amounts(w.Spec.Resources.Limits),
-				LastOOM: ooms[rec.Name+"/"+w.Name]}
+				LastOOM: ooms[rec.Name+"/"+w.Name], Recommendation: advice[hpaKey(rec.Name, w.Name)]}
 			for _, a := range instances[rec.Name] {
 				if a.Workload == w.Name && !a.Stop {
 					ws.Instances++

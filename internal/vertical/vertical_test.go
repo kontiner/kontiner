@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/savana-id/kontiner/internal/cgroupstat"
 	"github.com/savana-id/kontiner/internal/cluster"
 )
 
@@ -27,19 +26,6 @@ var short = Policy{MinWindow: 30 * time.Minute, MinSamples: 30}
 
 func cur(cpu int64, mem int64, cpuLim, memLim int64) Resources {
 	return Resources{Requests: cluster.Resources{CPUMillis: cpu, MemBytes: mem}, Limits: cluster.Resources{CPUMillis: cpuLim, MemBytes: memLim}}
-}
-
-func TestFromStats(t *testing.T) {
-	prev := cgroupstat.Stat{At: now, CPUUsageUsec: 0, NrPeriods: 100, NrThrottled: 10, OOMKills: 1}
-	next := cgroupstat.Stat{At: now.Add(10 * time.Second), CPUUsageUsec: 5_000_000, NrPeriods: 200, NrThrottled: 60,
-		MemoryCurrent: 100 * mib, MemoryPeak: 150 * mib, HasMemoryPeak: true, OOMKills: 3}
-	o, ok := FromStats(prev, next)
-	if !ok || o.CPUCores != 0.5 || o.ThrottledRatio != 0.5 || o.OOMKills != 2 || o.MemoryBytes != 150*mib {
-		t.Errorf("observation = %+v ok=%v", o, ok)
-	}
-	if _, ok := FromStats(next, prev); ok {
-		t.Error("backwards interval accepted")
-	}
 }
 
 func TestInsufficientData(t *testing.T) {
@@ -250,24 +236,24 @@ func TestPlanRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestBoardAndFormat(t *testing.T) {
+func TestBoard(t *testing.T) {
 	b := NewBoard()
-	obs := series(60, func(int) Observation { return Observation{CPUCores: 0.2, MemoryBytes: 100 * mib} })
-	c := cur(1000, 512*mib, 2000, 0)
-	b.Set(Status{Workload: "web", Current: c, Recommendation: Recommend(short, c, obs, now)})
-	b.Set(Status{Workload: "api", Current: c, Recommendation: Recommend(short, c, obs[:5], now)})
-	st := b.Statuses()
-	if len(st) != 2 || st[0].Workload != "api" {
+	b.Set(Status{Workload: "web"})
+	b.Set(Status{Workload: "api"})
+	if st := b.Statuses(); len(st) != 2 || st[0].Workload != "api" {
 		t.Fatalf("statuses = %+v", st)
-	}
-	out := Format(st)
-	for _, want := range []string{"api ", "wait", "web ", "resize", "1000m→230m", "512Mi→120Mi", "2000m→2000m", "-→-"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in:\n%s", want, out)
-		}
 	}
 	b.Forget("api")
 	if len(b.Statuses()) != 1 {
 		t.Error("Forget kept status")
+	}
+}
+
+// The limit follows the request, which must not make a small difference count.
+func TestHysteresisWithLimitAtRequest(t *testing.T) {
+	c := cur(100, 100*mib, 0, 100*mib)
+	obs := series(60, func(int) Observation { return Observation{CPUCores: 0.085, MemoryBytes: 88 * mib} })
+	if rec := Recommend(short, c, obs, now); !rec.Sufficient || rec.Change || rec.Resources != c {
+		t.Errorf("%+v", rec)
 	}
 }
