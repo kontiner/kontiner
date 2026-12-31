@@ -214,7 +214,7 @@ func (m *Master) NodeVolumeSizes(n cluster.Node, now time.Time) (map[string]int6
 }
 
 // volumeWarnings are what an operator should know about volumes: they are
-// nearly full, or their size is not applied.
+// nearly full, their size is not applied, or their standby copy is old.
 func (m *Master) volumeWarnings(volumes []string) ([]string, error) {
 	if len(volumes) == 0 {
 		return nil, nil
@@ -223,12 +223,20 @@ func (m *Master) volumeWarnings(volumes []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, nodes, err := m.nodeMap()
+	byName, nodes, err := m.nodeMap()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	standbys, err := m.standbyStatus(byName, now)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, v := range volumes {
+		if st, ok := standbys[v]; ok && st.Late {
+			out = append(out, fmt.Sprintf("volume %s has no current standby copy: %s", v, st.Text(now)))
+		}
 		for _, n := range nodes {
 			if !n.HasVolume(v) {
 				continue

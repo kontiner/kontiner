@@ -23,6 +23,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/cron"
 	"github.com/savana-id/kontiner/internal/hpa"
 	"github.com/savana-id/kontiner/internal/ingress"
@@ -55,6 +56,8 @@ type Member struct {
 	// Size is the most that a Volume may hold, such as 10Gi, or SizeNone.
 	// Without one the volume keeps the size that it has, if any.
 	Size string `yaml:"size,omitempty" json:"size,omitempty"`
+	// Standby is the node that a Volume is copied to all the time.
+	Standby string `yaml:"standby,omitempty" json:"standby,omitempty"`
 }
 
 // SizeNone removes the size of a volume.
@@ -854,6 +857,13 @@ func validate(b *Bundle, p *problems) {
 		}
 		if m.Size != "" && m.Kind != "Volume" {
 			p.add(where, "member %s: only a Volume has a size", key)
+		}
+		if m.Standby != "" {
+			if m.Kind != "Volume" {
+				p.add(where, "member %s: only a Volume has a standby", key)
+			} else if err := cluster.ValidateNodeName(m.Standby); err != nil {
+				p.add(where, "member %s: standby: %v", key, err)
+			}
 		}
 		if m.Kind == "Volume" {
 			b.Volumes = append(b.Volumes, m.Name)

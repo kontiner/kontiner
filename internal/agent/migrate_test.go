@@ -32,6 +32,9 @@ import (
 const tarBtrfs = `#!/bin/sh
 dir=$(dirname "$0")
 [ -e "$dir/fail-$1" ] && { [ "$1" = receive ] && cat >/dev/null; echo "ERROR: $1 failed" >&2; exit 1; }
+case "$1 $2 $3" in
+"send -q -p") [ -d "$4" ] || exit 1; set -- send -q "$5" ;;
+esac
 case "$1 $2" in
 "send -q") [ -e "$dir/slow-send" ] && { head -c 1000 /dev/zero; while [ -e "$dir/slow-send" ]; do sleep 0.05; done; }
   exec tar -C "$(dirname "$3")" -cf - "$(basename "$3")" ;;

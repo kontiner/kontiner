@@ -202,6 +202,7 @@ func runConnected(ctx context.Context, m *agent.Master, dataDir, advertise strin
 			if onBtrfs(worker.NewLayout(dataDir).Volumes) {
 				s.Volumes.Quotas = &volume.Quotas{Log: stdout}
 				s.Mover = &agent.Mover{Store: *moves.Store, Snap: moves.Snap, Node: m.Node, API: m, Log: stdout}
+				s.Standby = &agent.Standby{Store: *moves.Store, Snap: moves.Snap, API: m, Log: stdout}
 			}
 		}
 	}

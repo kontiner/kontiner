@@ -329,6 +329,8 @@ scraping:
 | `kontiner_worker_host_memory_used_bytes`, `kontiner_worker_host_memory_bytes` | `worker` | memory in use on the whole host, without what the kernel can free, and how much it has |
 | `kontiner_worker_disk_size_bytes` | `worker` | size of the filesystem of the worker's data directory |
 | `kontiner_volume_used_bytes`, `kontiner_volume_limit_bytes` | `worker`, `volume` | what a volume uses, and its limit if it has one; only where the worker's Btrfs has quotas on |
+| `kontiner_volume_standby_copied_timestamp_seconds` | `worker`, `volume` | when the volume was as its copy on the [standby node](deploy-box.md#keep-a-copy-on-another-node) (`worker`) is; no sample without a copy |
+| `kontiner_volume_standby_late` | `worker`, `volume` | 1 when there is no copy, or none of the last 5 minutes: alert on `kontiner_volume_standby_late == 1` |
 
 The instance label is `instance_id` because Prometheus sets `instance` to the
 scrape target. CPU and memory come from the workers' instance reports, the

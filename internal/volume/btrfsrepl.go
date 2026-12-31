@@ -44,8 +44,25 @@ func run(cmd *exec.Cmd) error {
 
 // Send writes the send stream of read-only snapshot snap to w.
 func (b BtrfsStream) Send(ctx context.Context, snap string, w io.Writer) error {
-	cmd := b.command(ctx, "send", "-q", snap)
+	return b.SendChanges(ctx, "", snap, w)
+}
+
+// SendChanges is Send with only what changed since snapshot parent, which the
+// receiver must have too. An empty parent sends everything.
+func (b BtrfsStream) SendChanges(ctx context.Context, parent, snap string, w io.Writer) error {
+	args := []string{"send", "-q"}
+	if parent != "" {
+		args = append(args, "-p", parent)
+	}
+	cmd := b.command(ctx, append(args, snap)...)
 	cmd.Stdout = w
+	return run(cmd)
+}
+
+// receive creates the snapshot in the stream below dir.
+func (b BtrfsStream) receive(ctx context.Context, r io.Reader, dir string) error {
+	cmd := b.command(ctx, "receive", "-e", dir)
+	cmd.Stdin = r
 	return run(cmd)
 }
 
@@ -79,9 +96,7 @@ func (b BtrfsStream) ReceiveInto(ctx context.Context, r io.Reader, destStaging, 
 			}
 		}
 	}()
-	cmd := b.command(ctx, "receive", "-e", recv)
-	cmd.Stdin = r
-	if err := run(cmd); err != nil {
+	if err := b.receive(ctx, r, recv); err != nil {
 		return err
 	}
 	if _, err := os.Stat(received); err != nil {
@@ -108,6 +123,7 @@ func LocalChannel(b BtrfsStream) Channel {
 type BtrfsReplicator struct {
 	Stream  BtrfsStream
 	Channel Channel
+	Parent  string // send only the changes since this snapshot; empty: everything
 }
 
 // Replicate sends snapPath and waits for the destination to finish.
@@ -124,7 +140,7 @@ func (r BtrfsReplicator) Replicate(ctx context.Context, snapPath, destStaging st
 	}
 	sendRes := make(chan result, 1)
 	go func() {
-		err := r.Stream.Send(ctx, snapPath, pw)
+		err := r.Stream.SendChanges(ctx, r.Parent, snapPath, pw)
 		sendRes <- result{err, err != nil && ctx.Err() == nil}
 		pw.CloseWithError(err) // nil: EOF for the receiver
 	}()

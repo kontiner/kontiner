@@ -161,7 +161,15 @@ func (m *Master) provisionVolumes(rec BoxRecord, req scheduler.Request, nodes []
 					sub.RequiredVolumes = append(sub.RequiredVolumes, v)
 				}
 			}
-			res := scheduler.Schedule(sub, 1, nodes)
+			// The copy of a volume must not be where the volume is.
+			spare := map[string]bool{}
+			for _, mb := range rec.Bundle.Members {
+				if mb.Kind == "Volume" && mb.Standby != "" && slices.Contains(missing, mb.Name) {
+					spare[mb.Standby] = true
+				}
+			}
+			able := slices.DeleteFunc(slices.Clone(nodes), func(n cluster.Node) bool { return spare[n.Name] })
+			res := scheduler.Schedule(sub, 1, able)
 			if len(res.Placements) == 0 {
 				if len(res.Unschedulable) == 0 {
 					return "", unschedulable(1, nil), nil
