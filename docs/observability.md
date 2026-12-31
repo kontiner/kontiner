@@ -161,7 +161,6 @@ spec:
   image: docker.io/otel/opentelemetry-collector-contrib:0.167.0
   args: ["--config=/etc/otel/config.yaml"]
   replicas: 1
-  scaling: { mode: manual }
   resources:
     requests: { cpu: 100m, memory: 128Mi }
     limits: { cpu: 500m, memory: 256Mi, pids: 64 }
@@ -230,59 +229,68 @@ in another Box needs a Service with `shareWith: [monitoring]`, addressed as
 - Labels in the scraped metrics win over Prometheus's own `job` and `instance`
   (`honor_labels`), so scrape only endpoints you trust.
 
-### CPU HPA
+### Autoscaling on CPU
 
-The `horizontal` mode is only for stateless workloads (no volumes) with at
-least one replica. Utilization = total CPU used / total CPU requested across
-ready replicas with complete samples (a rate from cgroup counter deltas). The
-target replica count = the current replicas × utilization / target, rounded
-up, bounded by min/max, and unchanged within the tolerance (default 10%).
-
-- Scale-up is immediate but conservative: replicas without samples or not yet
-  ready count as 0%, so missing samples never trigger a scale-up.
-- Scale-down is postponed during a rollout, when some replica is not ready or
-  samples are missing, and during the cooldown after the last change (default
-  3 minutes); it uses the highest recommendation within the stabilization
-  window (default 5 minutes), and waits until it has a whole window of them.
-  So nothing is scaled down in the first 5 minutes of a workload or after a
-  restart of the master.
-- Min/max changes apply at once.
-- Desired replicas that cannot be placed are reported as pending capacity.
-
-How it runs: with each sync, the worker reports every running instance's CPU
-use (cores since its previous report, from the instance cgroup's
-`cpu.stat`). Every 15 seconds the master evaluates each `horizontal`
-workload from the samples reported within the heartbeat grace and, when the
-count should change, records it as a new Box revision (caller
-`system:autoscaler`), which only starts or stops instances. A Box with an
-operation in progress is skipped until it finishes. The workload needs
-`resources.requests.cpu`.
-
-Horizontal scaling is the default. A workload with no `scaling` section
-scales when it can: stateless (no volumes), with a CPU request, and at least
-one replica. Defaults: `minReplicas: 1`, `maxReplicas: 2` (or `replicas`
-when that is higher), `targetCPUUtilization: 0.7`. Setting only some of
-these (without `mode`) also selects horizontal scaling. Use
-`scaling: {mode: manual}` for a fixed count, as for a controller that must
-run as a single instance. Kontiner's Traefik ingress and the Vault secret
-operator are already set to `manual`.
-
-Applying the same manifest again keeps the autoscaled count (bounded by the
-new min/max). When you change `replicas` in the manifest, that count
-applies as given, and the autoscaler carries on from it.
+An `Autoscaler` changes the replicas of a Workload between a minimum and a maximum. It is a member of the Box, like a Service:
 
 ```yaml
+apiVersion: kontiner.io/v1alpha1
+kind: Box
+metadata: {name: shop}
+spec: {members: [{kind: Workload, name: web}, {kind: Autoscaler, name: web}]}
+---
+apiVersion: kontiner.io/v1alpha1
+kind: Autoscaler
+metadata: {name: web}
 spec:
-  replicas: 2
-  resources: {requests: {cpu: 500m, memory: 128Mi}}
-  scaling: {minReplicas: 2, maxReplicas: 10}   # target 0.7 by default
+  workload: web
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilization: 0.7   # of the CPU request; 0.7 is the default
 ```
+
+```sh
+kt get autoscalers            # bounds, current replicas, measured CPU, and target
+```
+
+- **Without an Autoscaler nothing scales.** The workload has exactly `replicas`.
+- **The workload** is in the same Box, has a CPU request and no volumes, and is not `mode: global`. It has at most one Autoscaler.
+- **`replicas` is where it starts,** within the minimum and maximum. Applying the same manifest again keeps the current count. A changed `replicas` applies as given.
+- **`replicas: 0` stops the workload.** The Autoscaler does not start it.
+- **Removing the Autoscaler stops nothing.** The workload keeps its current count until you change `replicas`.
+
+How it decides, every 15 seconds:
+
+- Utilization = CPU used / CPU requested, over the ready replicas that have a measurement. The new count = the current one × utilization / target, rounded up. Within 10% of the target nothing changes.
+- **Up** at once. Replicas without a measurement, or not ready, count as idle, so a missing measurement never adds one.
+- **Down** only with a measurement of every replica, all ready, and no rollout. It takes the highest count that the last 5 minutes asked for, and waits 3 minutes after the last change. So nothing goes down in the first 5 minutes of a workload, or after a restart of the master.
+- A changed minimum or maximum applies at once.
+- Replicas that find no room are reported as pending capacity.
+
+Each change is a new Box revision by `system:autoscaler`, which only starts or stops instances. A Box with an operation in progress waits for that to end.
+
+#### The `scaling` key goes away
+
+The `scaling` key of a Workload still works, and `kt apply` warns about it. A later release refuses it.
+
+| In the Workload | Instead |
+| --- | --- |
+| `scaling: {mode: horizontal, …}`, or only bounds | An Autoscaler. The warning of `kt apply` shows the one to add. |
+| `scaling: {mode: manual}` | Nothing: remove it. |
+| `scaling: {mode: verticalRecommend}` | Nothing: remove it. It does nothing. |
+
+Moving to an Autoscaler replaces no instances and keeps the current count.
+
+**Workloads without the key used to scale by default,** between 1 and 2 replicas. That ends. After an upgrade of the master they go on until the Box is next applied, and `kt describe box NAME` names them. The apply keeps the current count. To keep the scaling, add an Autoscaler.
 
 ### Vertical recommendations and resize
 
-The `verticalRecommend` mode only shows recommendations; nothing is applied
-automatically. Recommendations are computed from cgroup observations of every
-replica over a 7-day window (at least 24 hours of data and 60 samples,
+**Not connected yet.** The calculation below is written and tested, but nothing
+feeds it measurements, so there are no recommendations and the metrics have no
+samples.
+
+Nothing would be applied automatically. Recommendations are computed from
+cgroup observations of every replica over a 7-day window (at least 24 hours of data and 60 samples,
 otherwise the status is `wait`):
 
 - CPU request = the 90th percentile of CPU usage + 15% (not the average or a

@@ -187,6 +187,8 @@ Plugin membandingkan identitas sumber dan versi Vault dengan metadata Secret aga
 
 ## Scaling
 
+> Diganti: `horizontal` sekarang adalah kind `Autoscaler`, tanpa Autoscaler tidak ada scaling, dan key `scaling` akan dihapus. Lihat [Autoscaling on CPU](docs/observability.md#autoscaling-on-cpu).
+
 | Mode | Perilaku |
 | --- | --- |
 | `manual` | Operator menetapkan jumlah replika, resource request, dan limit. |
@@ -232,7 +234,6 @@ spec:
     timeout: 30s
   secrets:
     - { ref: notes-config, mountPath: /run/secrets/notes }
-  scaling: { mode: verticalRecommend }
 ---
 apiVersion: kontiner.io/v1alpha1
 kind: ExternalSecret

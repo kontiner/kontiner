@@ -38,8 +38,8 @@ Prometheus metrics. The working sample is in
 - **Shape:** the descriptor's `boxAgent.manifest` is one Workload document.
   The installer renders it with the plugin's inputs and digest-pinned image
   and registers it with the master, which adds it to each Box that needs it.
-  It runs one replica with `scaling: {mode: manual}`, and has no volumes or
-  Secrets for now.
+  It runs one replica without an Autoscaler, and has no volumes or Secrets for
+  now. Masters before the kind Autoscaler also need `scaling: {mode: manual}`.
 - **Environment:** the master sets `KONTINER_BOX` (the Box it serves) and
   `KONTINER_PLUGIN` (the plugin's name) in the agent.
 - **Lifecycle:** the agent is part of the Box's desired state, so it appears
@@ -173,7 +173,7 @@ spec:
   image: {{ quote .Image }}
   args: [operator]
   replicas: 1
-  scaling: {mode: manual}          # a controller runs as one instance
+  scaling: {mode: manual}          # only for masters before the kind Autoscaler
   resources: {requests: {cpu: 25m, memory: 32Mi}}
   env: [{name: KONTINER_API_URL, value: {{ quote .APIURL }}}]
 ```

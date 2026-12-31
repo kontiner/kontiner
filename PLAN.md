@@ -269,11 +269,11 @@ What stood in the way:
 
 ## Autoscaling
 
-**Status: built, but the declaration moves to its own kind, and one gap needs a fix.** The master adjusts the replicas of workloads without volumes every 15 seconds, from the CPU use that the workers report ([how](docs/observability.md)).
+**Status: built.** The master adjusts the replicas of workloads with an Autoscaler every 15 seconds, from the CPU use that the workers report ([how](docs/observability.md#autoscaling-on-cpu)).
 
 ### A kind of its own
 
-Scaling is a `scaling` key inside a Workload today, and it is on without being asked for: a workload without volumes, with a CPU request, scales between 1 and 2 replicas. It becomes a member of the Box, beside the Workload that it scales:
+Scaling was a `scaling` key inside a Workload, and it was on without being asked for: a workload without volumes, with a CPU request, scaled between 1 and 2 replicas. It is now a member of the Box, beside the Workload that it scales:
 
 ```yaml
 apiVersion: kontiner.io/v1alpha1
@@ -286,20 +286,25 @@ spec:
   targetCPUUtilization: 0.7   # the default
 ```
 
-- [ ] **The kind `Autoscaler`,** listed in `members` like a Service. `workload` names a Workload of the same Box, without volumes and with a CPU request. A Workload has at most one Autoscaler. An apply that breaks these rules is refused.
-- [ ] **`minReplicas` and `maxReplicas` are required.** So a workload cannot drop to one replica unless its manifest says so.
-- [ ] **No Autoscaler, no scaling.** The count is then exactly `replicas`, and `scaling: {mode: manual}` is no longer needed.
-- [ ] **`replicas` is where it starts.** As today, applying the same manifest again keeps the scaled count, and a changed `replicas` applies as given, within the minimum and maximum.
-- [ ] **Removing the Autoscaler** keeps the current count until `replicas` changes, so it does not stop instances by surprise.
-- [ ] **The `scaling` key goes away.** Applies accept it for a few releases, with a warning that shows the Autoscaler to write instead, and refuse it after that. Moving to the new kind must not replace running instances.
-- [ ] **Follow in the rest:** `kt get`, `kt describe`, the portal, the Go SDK, the plugins, the examples, and the documentation.
+- [x] **The kind `Autoscaler`,** listed in `members` like a Service. `workload` names a Workload of the same Box, without volumes and with a CPU request. A Workload has at most one Autoscaler. An apply that breaks these rules is refused.
+- [x] **`minReplicas` and `maxReplicas` are required.** So a workload cannot drop to one replica unless its manifest says so.
+- [x] **No Autoscaler, no scaling.** The count is then exactly `replicas`, and `scaling: {mode: manual}` is no longer needed.
+- [x] **`replicas` is where it starts.** As today, applying the same manifest again keeps the scaled count, and a changed `replicas` applies as given, within the minimum and maximum.
+- [x] **Removing the Autoscaler** keeps the current count until `replicas` changes, so it does not stop instances by surprise.
+- [ ] **The `scaling` key goes away.** (The warning is there; refusing it is for a later release.) Applies accept it for a few releases, with a warning that shows the Autoscaler to write instead, and refuse it after that. Moving to the new kind must not replace running instances.
+- [ ] **Follow in the rest:** (Done here. The portal has its own repository and is left.) `kt get`, `kt describe`, the portal, the Go SDK, the plugins, the examples, and the documentation.
 
 This changes existing workloads: one that relies on the default stops scaling. Say so in the release notes.
 
-To decide:
+Decided on 31 December 2026:
 
-- [ ] Where `mode: verticalRecommend` goes, which only shows recommendations. It could be a field of the Workload or a kind of its own, or be on for every workload, because it changes nothing.
-- [ ] What happens to Boxes that already run with the default, when the master is upgraded: keep scaling until their next apply, or stop at once.
+- [x] Recommendations for CPU and memory get no setting and no kind. They are to be there for every workload, because they change nothing. The Autoscaler has no field for them, and `mode: verticalRecommend` goes away with the `scaling` key.
+- [x] Boxes that already run with the default go on scaling until their next apply. An upgrade alone changes no running application. `kt describe box` names their workloads.
+
+### Recommendations for CPU and memory
+
+- [ ] **Measure.** The calculation, the resize plan, the metrics, and the dashboard are written (`internal/vertical`), but nothing feeds them, so no recommendation was ever shown. The workers have to report peak memory, throttling, and out-of-memory kills, and the master has to keep 7 days of it.
+- [ ] **Show it** in `kt describe` and the portal.
 
 ### To fix
 
