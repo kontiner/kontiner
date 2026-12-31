@@ -45,6 +45,7 @@ type Standby struct {
 	Store  volume.Store
 	Snap   volume.Snapshotter
 	Stream volume.BtrfsStream
+	Node   string
 	API    StandbyAPI
 	Log    io.Writer
 
@@ -93,10 +94,13 @@ func (s *Standby) Update(ctx context.Context, epoch int64, tasks []master.Standb
 		jctx, cancel := context.WithCancel(ctx)
 		s.jobs[v] = &standbyJob{task: t, stop: cancel}
 		go func() {
-			if t.Role == master.StandbySend {
+			switch t.Role {
+			case master.StandbySend:
 				s.send(jctx, t)
-			} else {
+			case master.StandbyReceive:
 				s.receive(jctx, t)
+			case master.StandbyPromote:
+				s.promote(jctx, t)
 			}
 			cancel()
 			s.mu.Lock()
@@ -216,6 +220,32 @@ func (s *Standby) receive(ctx context.Context, t master.StandbyTask) {
 			s.logf("%s: %s", t.Volume, last)
 		}
 		if !pause(ctx, 2*time.Second) {
+			return
+		}
+	}
+}
+
+// promote makes the volume from the copy here. The next status report names the
+// volume, and then the master lists the task no more.
+func (s *Standby) promote(ctx context.Context, t master.StandbyTask) {
+	for last := ""; ctx.Err() == nil; {
+		cl, ok := s.Snap.(volume.Cloner)
+		err := errors.New("this worker makes no snapshots")
+		if ok {
+			var c volume.StandbyCopy
+			if c, err = s.Store.PromoteStandby(ctx, cl, t.Volume, s.Node, t.Generation); err == nil {
+				if c.Name != "" {
+					s.logf("%s: this is the volume now, as it was at %s", t.Volume, c.TakenAt.Format(time.RFC3339))
+				}
+				return
+			}
+		}
+		if err.Error() != last && ctx.Err() == nil {
+			last = err.Error()
+			s.logf("%s: make the volume from the copy: %s", t.Volume, last)
+			_ = s.API.StandbyResult(ctx, t.Volume, api.StandbyResult{Promotion: true, Error: last})
+		}
+		if !pause(ctx, 5*time.Second) {
 			return
 		}
 	}

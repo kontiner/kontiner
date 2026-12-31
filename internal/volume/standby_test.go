@@ -149,8 +149,51 @@ func (l *standbyLab) scenario() {
 	}
 }
 
+// failover makes the volume on b, and copies it back to a.
+func (l *standbyLab) failover() {
+	l.t.Helper()
+	ctx := context.Background()
+	cl := l.snap.(Cloner)
+	if _, err := l.b.PromoteStandby(ctx, cl, "other", "node-b", 2); err == nil {
+		l.t.Error("a volume without a copy")
+	}
+	// An attempt that was interrupted before the metadata was written.
+	if err := l.b.sv.Create(ctx, l.b.Path("data")); err != nil {
+		if err = os.MkdirAll(filepath.Dir(l.b.Path("data")), 0o700); err == nil {
+			err = l.b.sv.Create(ctx, l.b.Path("data"))
+		}
+		if err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if _, err := l.b.PromoteStandby(ctx, cl, "data", "node-b", 2); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	was, _ := l.a.Get("data")
+	if v, err := l.b.Get("data"); err != nil || v.Generation != 2 || v.OwnerNode != "node-b" || v.ID != was.ID || !v.CreatedAt.Equal(was.CreatedAt) {
+		l.t.Errorf("volume on b: %+v %v", v, err)
+	}
+	if got := readFile(l.t, l.b, "data"); got != "new" {
+		l.t.Errorf("b has %q", got)
+	}
+	if _, err := l.b.PromoteStandby(ctx, cl, "data", "node-b", 3); !errors.Is(err, ErrDestExists) {
+		l.t.Errorf("another generation: %v", err)
+	}
+	if err := l.a.Delete(ctx, "data"); err != nil {
+		l.t.Fatal(err)
+	}
+	l.a, l.b = l.b, l.a
+	l.write("back")
+	l.must(false) // both still have the copy that b went on from
+	l.holds("back")
+}
+
 func TestStandby(t *testing.T) {
-	newStandbyLab(t, t.TempDir(), fakeStream(t, "")).scenario()
+	l := newStandbyLab(t, t.TempDir(), fakeStream(t, ""))
+	l.scenario()
+	l.failover()
 }
 
 // A volume here must never be replaced by a copy.
@@ -199,9 +242,11 @@ func TestStandbySmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanupSubvolumes(t, dir) })
-	newStandbyLab(t, filepath.Join(dir, "1"), BtrfsStream{}).scenario()
+	l := newStandbyLab(t, filepath.Join(dir, "1"), BtrfsStream{})
+	l.scenario()
+	l.failover()
 
-	l := newStandbyLab(t, filepath.Join(dir, "2"), BtrfsStream{})
+	l = newStandbyLab(t, filepath.Join(dir, "2"), BtrfsStream{})
 	seedVolume(t, l.a, "data", "node-a", "one")
 	big := make([]byte, 32<<20)
 	for i := range big {

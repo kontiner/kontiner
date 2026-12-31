@@ -39,6 +39,8 @@ func (s *Server) nodeOpRoutes(mux *router) {
 	mux.HandleFunc("POST /api/v1/nodes/{name}/drain/versions/{version}", s.requireID(s.drainNodeAt, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/fence", s.requireID(s.fenceNode, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/unfence", s.requireID(s.unfenceNode, ca.RoleOperator))
+	mux.HandleFunc("GET /api/v1/nodes/{name}/failover", s.require(s.planFailover, ca.RoleOperator))
+	mux.HandleFunc("POST /api/v1/nodes/{name}/failover", s.requireID(s.failoverNode, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/ingress", s.requireID(s.ingressNode(true), ca.RoleOperator))
 	mux.HandleFunc("DELETE /api/v1/nodes/{name}/ingress", s.requireID(s.ingressNode(false), ca.RoleOperator))
 	mux.HandleFunc("GET /api/v1/restore-hold", s.require(s.restoreHold, ca.RoleOperator))
@@ -109,6 +111,41 @@ func (s *Server) drainStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// FailoverRequest says that the node writes to its volumes no more.
+type FailoverRequest struct {
+	// Method is how that was made sure, as in UnfenceRequest.
+	Method string `json:"method"`
+}
+
+// planFailover serves GET /api/v1/nodes/{name}/failover: what a failover would
+// do now. It changes nothing.
+func (s *Server) planFailover(w http.ResponseWriter, r *http.Request) {
+	p, err := s.M.PlanFailover(r.PathValue("name"), s.now())
+	if err != nil {
+		fromError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) failoverNode(w http.ResponseWriter, r *http.Request, id Identity) {
+	var req FailoverRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	p, err := s.M.FailoverNode(r.PathValue("name"), req.Method, id.Name, s.now())
+	if errors.Is(err, master.ErrFailover) {
+		writeErr(w, http.StatusConflict, CodeConflict, err.Error())
+		return
+	}
+	if err != nil {
+		fromError(w, err)
+		return
+	}
+	s.audit(id, "fail over node "+p.Node+" ("+req.Method+")")
+	writeJSON(w, http.StatusOK, p)
 }
 
 func (s *Server) fenceNode(w http.ResponseWriter, r *http.Request, id Identity) {

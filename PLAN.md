@@ -106,7 +106,7 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 ## When a node is lost
 
-**Status: in progress.** Merged: traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Built, not merged: the standby copy. Not built: failover, fencing without an operator, and DRBD.
+**Status: in progress.** Merged: the standby copy ([#100](https://github.com/savana-id/kontiner/pull/100)), traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Built, not merged: failover by an operator. Not built: fencing without an operator, and DRBD.
 
 Today the master stops sending traffic to a node after 30 seconds without a report. It then replaces workloads without volumes. One with volumes waits until an operator runs `kt node fence`, and also for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
@@ -136,7 +136,7 @@ A volume can name one standby node. It is optional: a volume without one behaves
 - **Active and standby.** The active node writes. The standby only receives a Btrfs snapshot at an interval, for example every 30 seconds, and only what changed since the last one. Built: the manifest names the node (`standby:` of a Volume member), and the workers copy through the master every 30 seconds. Of a volume of 32 MB with 160 KB changed, it sent 165 KB. Both nodes keep the last snapshot that both have. Without one, the whole volume is sent. Tried on two VMs: new data was on the standby node within 30 seconds, and after a move of the volume to its standby node both nodes removed their old copies.
 - **Any application.** The copy is what a power cut would leave. Databases with a journal recover from that by themselves.
 - **Writes since the last snapshot are lost** in a failover. `kt describe` and an alert show how old the copy is.
-- **Failover.** When the active node is lost, the master makes the standby active and starts the workload there. The old node discards its copy when it returns, and becomes the standby.
+- **Failover.** Built, by an operator: `kt node failover NODE --method stop|power|storage` fences the lost node, makes the standby active, and starts the workload there. The old node discards its volume when it is unfenced, and becomes the standby. Tried on two VMs with a node that was only cut off and went on writing: the workload ran on the other node about 3 seconds after the command, with the data of the last copy, and the old node then received only what changed.
 - A standby does not replace backups: a deleted file is soon deleted there too.
 
 ### Fencing without an operator
@@ -171,7 +171,7 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 1. [x] The short timeout and the retry in Traefik.
 2. [x] Replace workloads without volumes.
-3. [ ] Send only what changed, and keep a standby up to date, with failover by an operator.
+3. [x] Send only what changed, and keep a standby up to date, with failover by an operator.
 4. [ ] Automatic failover, after tests that cut the network, hang the agent, and stop the master.
 5. [ ] DRBD.
 

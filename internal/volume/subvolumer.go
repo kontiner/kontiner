@@ -65,6 +65,11 @@ func (b BtrfsSnapshotter) Snapshot(ctx context.Context, srcPath, snapPath string
 	return b.run(ctx, []string{"subvolume", "snapshot", "-r", srcPath, snapPath})
 }
 
+// Clone creates a writable snapshot of srcPath at destPath.
+func (b BtrfsSnapshotter) Clone(ctx context.Context, srcPath, destPath string) error {
+	return b.run(ctx, []string{"subvolume", "snapshot", srcPath, destPath})
+}
+
 // DeleteSnapshot deletes the snapshot subvolume at snapPath.
 func (b BtrfsSnapshotter) DeleteSnapshot(ctx context.Context, snapPath string) error {
 	return b.run(ctx, []string{"subvolume", "delete", snapPath})

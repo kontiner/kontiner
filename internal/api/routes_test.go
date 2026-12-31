@@ -53,6 +53,8 @@ var routeRoles = map[string]string{
 	"POST /api/v1/nodes/{name}/drain":     "operator",
 	"GET /api/v1/nodes/{name}/drain":      "operator",
 	"POST /api/v1/nodes/{name}/fence":     "operator",
+	"GET /api/v1/nodes/{name}/failover":   "operator",
+	"POST /api/v1/nodes/{name}/failover":  "operator",
 	"POST /api/v1/nodes/{name}/unfence":   "operator",
 	"GET /api/v1/restore-hold":            "operator",
 	"POST /api/v1/restore-hold/release":   "operator",

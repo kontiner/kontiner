@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ const nodeOpsUsage = `Usage:
   kt node drain NAME [--wait]  Cordon and move stateless instances elsewhere
   kt node ingress NAME [--off] The node may run Traefik too, beside its applications
   kt node fence NAME           Isolate a node suspected to have failed
+  kt node failover NAME        What a failover of a lost node's volumes would do
+  kt node failover NAME --method stop|power|storage
+                               Fence the node, and go on from the standby copies of its volumes
   kt node unfence NAME --method stop|power|storage (--all | --instances ID,... --volumes NAME,...)
                                Clear the fence with stop evidence (the node stays cordoned)`
 
@@ -30,7 +34,7 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 		return 0, false
 	}
 	switch args[0] {
-	case "cordon", "uncordon", "drain", "ingress", "fence", "unfence":
+	case "cordon", "uncordon", "drain", "ingress", "fence", "unfence", "failover":
 	default:
 		return 0, false
 	}
@@ -44,7 +48,7 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 	output := fs.String("output", "text", "text or json")
 	wait := fs.Bool("wait", false, "drain: wait until only blocked instances are left")
 	timeout := fs.Duration("timeout", 15*time.Minute, "drain --wait: stop waiting after this long")
-	method := fs.String("method", "", "unfence: how the stop was established: stop, power, or storage")
+	method := fs.String("method", "", "unfence, failover: how the stop was established: stop, power, or storage")
 	all := fs.Bool("all", false, "unfence: the evidence covers every instance and volume recorded at fencing")
 	instances := fs.String("instances", "", "unfence: comma-separated instances proven stopped")
 	volumes := fs.String("volumes", "", "unfence: comma-separated volumes proven unmounted")
@@ -82,6 +86,19 @@ func runNodeOp(args []string, stdout, stderr io.Writer) (code int, ok bool) {
 			}
 		}
 		printDrain(stdout, st, *output)
+		return 0, true
+	case "failover":
+		var p master.FailoverPlan
+		var err error
+		if *method == "" {
+			err = c.JSON(ctx, "GET", path, nil, &p)
+		} else {
+			err = c.JSON(ctx, "POST", path, api.FailoverRequest{Method: *method}, &p)
+		}
+		if err != nil {
+			return apiExit(err, stderr), true
+		}
+		printFailover(stdout, p, *output, *method != "", time.Now())
 		return 0, true
 	case "unfence":
 		req := api.UnfenceRequest{Method: *method, All: *all, Instances: splitList(*instances), Volumes: splitList(*volumes)}
@@ -123,6 +140,35 @@ func printNode(w io.Writer, n cluster.Node, output, msg string) {
 		return
 	}
 	fmt.Fprintf(w, "node %s: %s\n", n.Name, msg)
+}
+
+func printFailover(w io.Writer, p master.FailoverPlan, output string, done bool, now time.Time) {
+	if output == "json" {
+		printJSON(w, p)
+		return
+	}
+	if len(p.Volumes) == 0 {
+		fmt.Fprintf(w, "node %s holds no volumes\n", p.Node)
+	}
+	can := p.Blocked == "" && slices.ContainsFunc(p.Volumes, func(v master.FailoverVolume) bool { return v.Blocked == "" })
+	for _, v := range p.Volumes {
+		switch old := max(now.Sub(v.CopiedAt), 0).Round(time.Second); {
+		case v.Blocked != "":
+			fmt.Fprintf(w, "volume %s: stays on %s: %s\n", v.Volume, p.Node, v.Blocked)
+		case done:
+			fmt.Fprintf(w, "volume %s: goes on on %s, from the copy of %s ago\n", v.Volume, v.To, old)
+		default:
+			fmt.Fprintf(w, "volume %s: can go on on %s, from the copy of %s ago; later writes are lost\n", v.Volume, v.To, old)
+		}
+	}
+	switch {
+	case p.Blocked != "":
+		fmt.Fprintf(w, "Not possible now: %s\n", p.Blocked)
+	case done:
+		fmt.Fprintf(w, "node %s is fenced. When it is back: kt node unfence %s --method stop --all, then kt node uncordon %s. It then discards its old copies and becomes the standby.\n", p.Node, p.Node, p.Node)
+	case can:
+		fmt.Fprintf(w, "Make sure that %s runs nothing any more, then: kt node failover %s --method stop|power|storage\n", p.Node, p.Node)
+	}
 }
 
 func printDrain(w io.Writer, st master.DrainStatus, output string) {
