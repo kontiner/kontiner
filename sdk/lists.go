@@ -105,6 +105,22 @@ type Volume struct {
 	// Usage is nil when it is not known: the worker's filesystem has no
 	// quotas, the worker is silent, or it or the master is older.
 	Usage *VolumeUsage `json:"usage,omitempty"`
+	// Standby is set for a volume that names a standby node.
+	Standby *VolumeStandby `json:"standby,omitempty"`
+}
+
+// VolumeStandby is how the copy of a volume on its standby node is.
+type VolumeStandby struct {
+	Node string `json:"node"`
+	// CopiedAt is when the volume was as the copy is; zero without a copy.
+	CopiedAt time.Time `json:"copiedAt,omitzero"`
+	// UsedBytes is what the copy takes there, which the storage limit of a Box
+	// does not count. It is nil when it is not known.
+	UsedBytes *uint64 `json:"usedBytes,omitempty"`
+	// Late means that there is no copy, or none of the last 5 minutes.
+	Late bool `json:"late,omitempty"`
+	// Reason says why the last attempt failed, or none is made.
+	Reason string `json:"reason,omitempty"`
 }
 
 // VolumeUsage is what a volume uses and may use, by the quota of its

@@ -68,7 +68,8 @@ type BoxStatus struct {
 	Instances []InstanceView  `json:"instances"`
 	// Events is what happened to the Box, oldest first.
 	Events []BoxEvent `json:"events"`
-	// Warnings are about its volumes: nearly full, or without their size.
+	// Warnings are about its volumes: nearly full, without their size, or
+	// without a current standby copy.
 	Warnings []string `json:"warnings,omitempty"`
 	// Limits is nil when the Box has none.
 	Limits *BoxLimitsStatus `json:"limits,omitempty"`
@@ -138,6 +139,10 @@ func (m *Master) GetBoxStatus(box string) (BoxStatus, error) {
 	if err != nil {
 		return BoxStatus{}, err
 	}
+	standbys, err := m.standbyStatus(nodes, time.Now())
+	if err != nil {
+		return BoxStatus{}, err
+	}
 	finished, err := m.finishedRuns()
 	if err != nil {
 		return BoxStatus{}, err
@@ -192,6 +197,11 @@ func (m *Master) GetBoxStatus(box string) (BoxStatus, error) {
 		}
 		if latest.Phase.Terminal() {
 			liveMembers(rec, out.Members, all, nodes)
+		}
+	}
+	for i, mb := range out.Members {
+		if s, ok := standbys[mb.Name]; ok && mb.Kind == "Volume" {
+			out.Members[i].Reason = s.Text(time.Now()) + "; " + mb.Reason
 		}
 	}
 	return out, nil

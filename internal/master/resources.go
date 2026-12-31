@@ -118,6 +118,8 @@ type VolumeSummary struct {
 	// Usage is nil when it is not known: nothing measures the volume, or
 	// the node that holds it has not reported for HeartbeatGrace.
 	Usage *cluster.VolumeUsage `json:"usage,omitempty"`
+	// Standby is set for a volume that names a standby node.
+	Standby *StandbyStatus `json:"standby,omitempty"`
 }
 
 // InstanceSummary is one assigned instance.
@@ -325,8 +327,15 @@ func (m *Master) ListVolumes() ([]VolumeSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	standbys, err := m.standbyStatus(s.nodes, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	for name, v := range vols {
 		v.SizeBytes = sizes[name]
+		if st, ok := standbys[name]; ok {
+			v.Standby = &st
+		}
 	}
 	for _, a := range s.all {
 		if a.Stop {

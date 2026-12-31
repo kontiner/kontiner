@@ -191,6 +191,10 @@ func All() []Dashboard {
 				prom("Pemakaian volume", "timeseries", "bytes", 24, 8, "Ruang yang dipakai tiap volume bernama, dan batasnya bila ada. Kosong bila kuota Btrfs di worker tidak aktif.",
 					Target{Expr: `kontiner_volume_used_bytes`, Legend: "{{worker}} {{volume}}"},
 					Target{Expr: `kontiner_volume_limit_bytes`, Legend: "{{worker}} {{volume}} batas"}),
+				prom("Salinan standby terlambat", "stat", "", 8, 8, "Volume yang node standby-nya belum punya salinan, atau salinannya lebih tua dari 5 menit.",
+					Target{Expr: `sum(kontiner_volume_standby_late) or vector(0)`}),
+				prom("Umur salinan standby", "timeseries", "s", 16, 8, "Data yang hilang bila volume harus dilanjutkan dari salinan di node standby-nya sekarang.",
+					Target{Expr: `time() - kontiner_volume_standby_copied_timestamp_seconds`, Legend: "{{worker}} {{volume}}"}),
 			},
 		},
 		{

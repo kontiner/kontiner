@@ -75,7 +75,28 @@ func (m *Master) collectMetrics(_ context.Context) ([]metrics.Gauge, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []metrics.Gauge{schedulable, disk, pressure, heartbeats, operations, volumeMoves}
+	copied := metrics.Gauge{Name: "kontiner_volume_standby_copied_timestamp_seconds", Help: "When each volume was as its copy on the standby node is."}
+	late := metrics.Gauge{Name: "kontiner_volume_standby_late", Help: "1 for a volume whose standby node has no copy, or none of the last 5 minutes."}
+	byName, _, err := m.nodeMap()
+	if err != nil {
+		return nil, err
+	}
+	standbys, err := m.standbyStatus(byName, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range slices.Sorted(maps.Keys(standbys)) {
+		st, l := standbys[v], 0.0
+		labels := map[string]string{"worker": st.Node, "volume": v}
+		if st.Late {
+			l = 1
+		}
+		late.Samples = append(late.Samples, metrics.Sample{Labels: labels, Value: l})
+		if !st.CopiedAt.IsZero() {
+			copied.Samples = append(copied.Samples, metrics.Sample{Labels: labels, Value: float64(st.CopiedAt.Unix())})
+		}
+	}
+	out := []metrics.Gauge{schedulable, disk, pressure, heartbeats, operations, volumeMoves, copied, late}
 	out = append(out, hostGauges(nodes, time.Now())...)
 	out = append(out, m.hpaGauges()...)
 	out = append(out, m.verticalGauges()...)

@@ -153,7 +153,8 @@ func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
 type nextState struct {
 	bundle   *manifest.Bundle
 	declared map[string]int
-	sizes    map[string]int64 // of volumes, that change
+	sizes    map[string]int64  // of volumes, that change
+	standbys map[string]string // of volumes, that change
 	digest   string
 	changed  bool
 }
@@ -181,6 +182,9 @@ func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkL
 		return n, err
 	}
 	if n.sizes, err = m.checkStorage(&rec.Bundle, n.bundle, lim, strict, checkLimits); err != nil {
+		return n, err
+	}
+	if n.standbys, err = m.checkStandbys(n.bundle, strict); err != nil {
 		return n, err
 	}
 	if n.digest, _, err = digest(n.bundle); err != nil {
@@ -263,6 +267,9 @@ func (m *Master) recordApply(op operation.Operation, b *manifest.Bundle, keepSca
 	}
 	b, changed := next.bundle, next.changed
 	if err := m.setVolumeSizes(next.sizes, op.Caller, time.Now()); err != nil {
+		return ApplyResult{}, err
+	}
+	if err := m.setStandbys(next.standbys, op.Caller, time.Now()); err != nil {
 		return ApplyResult{}, err
 	}
 	msg := fmt.Sprintf("no changes; converging to revision %d", rec.Revision)
