@@ -309,5 +309,12 @@ Not decided whether to build these.
 - [x] **Restore drill for a master,** the same day. The VM of the master was deleted, and a new one was rebuilt with the commands of the [guide](docs/backup.md#rebuild-the-master). PostgreSQL on the worker never restarted. The Box and its limit, the Secret, and the volumes came back, a Box from after the backup was stopped, and new applies worked.
   - The first try failed. The system worker of a new host could not join, so workloads with volumes stayed stopped. And it would have made empty volumes in place of the lost ones. `kt master restore --new-host` and new steps in the guide fix both. **A cluster on a version without this flag cannot be rebuilt this way.**
   - Not tried: a real bucket provider, large volumes, and the home lab.
-- [ ] Failure tests on a real cluster, and a long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability) and the [test plan](docs/testing.md).
+- [x] **Failure tests on a real cluster,** the same day on the same two VMs, with 40 new HTTPS connections a second ([test plan](docs/testing.md)).
+  - *Load balancing:* all replicas answered through both nodes. A replica whose readiness check failed got no requests after 5 to 7 seconds, and none failed. With no replica ready, Traefik answered 503 at once.
+  - *Lost worker:* the network of a node with 3 of 4 replicas went down. 73 of 1,889 requests failed, all in the first 33 seconds. After fence and proof, the workload with a volume was back 4 seconds after `uncordon`.
+  - *Disk pressure:* no new replica on the full node, the unused image removed, and the workload with a volume there could restart. The pressure ended 24 seconds after space was free.
+  - *Lost control plane:* the master was killed for 36 seconds, and a node lost its network for 2 of them. 4 of 3,935 requests failed, at that moment. All instances were the same afterwards.
+  - The tests found three bugs, now fixed. **The routes between workers were gone after a short network failure or a lost DHCP lease,** until the worker was restarted. **A workload with a volume stayed stopped after unfence.** **Disk pressure was never reported, and images were never removed.**
+  - Not tried: a node behind a router (tunnel), more than two nodes, and a disk that is really full.
+- [ ] A long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability).
 - [ ] Handle a [lost node](#when-a-node-is-lost) without an operator.

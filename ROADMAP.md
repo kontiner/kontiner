@@ -13,7 +13,7 @@ nodes. Requests that take longer than 10 seconds need a longer `stopTimeout`.
 
 Other reliability milestones
 - Restore drills: a volume and a master, from [backups](docs/backup.md). Both work on VMs ([results](PLAN.md#reliability)); not tried on a cluster in use
-- Failure tests on a real cluster: load balancing, a lost worker, disk pressure, a lost control plane ([test plan](docs/testing.md))
+- Failure tests on a real cluster: load balancing, a lost worker, disk pressure, a lost control plane ([test plan](docs/testing.md)). Passed on two VMs, after fixing three bugs they found ([results](PLAN.md#reliability))
 - A long run of real workloads without data loss
 
 ## Next
