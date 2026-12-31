@@ -305,5 +305,9 @@ Not decided whether to build these.
 
 ## Reliability
 
-- [ ] Restore drills, failure tests on a real cluster, and a long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability) and the [test plan](docs/testing.md).
+- [x] **Restore drill for a volume,** on 31 December 2026 on two VMs, once per case. PostgreSQL was backed up while it ran 420 transactions a second. Restored on the same node, and on the other node as if the first were lost, it recovered by itself: 4,301 committed rows, between the 4,221 and 5,087 counted just before and after the backup, equal sums in all four tables, and no error from `pg_amcheck`. An existing volume and a wrong key were refused.
+- [x] **Restore drill for a master,** the same day. The VM of the master was deleted, and a new one was rebuilt with the commands of the [guide](docs/backup.md#rebuild-the-master). PostgreSQL on the worker never restarted. The Box and its limit, the Secret, and the volumes came back, a Box from after the backup was stopped, and new applies worked.
+  - The first try failed. The system worker of a new host could not join, so workloads with volumes stayed stopped. And it would have made empty volumes in place of the lost ones. `kt master restore --new-host` and new steps in the guide fix both. **A cluster on a version without this flag cannot be rebuilt this way.**
+  - Not tried: a real bucket provider, large volumes, and the home lab.
+- [ ] Failure tests on a real cluster, and a long run of real workloads: see the [roadmap](ROADMAP.md#now-reliability) and the [test plan](docs/testing.md).
 - [ ] Handle a [lost node](#when-a-node-is-lost) without an operator.
