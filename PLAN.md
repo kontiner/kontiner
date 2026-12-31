@@ -106,7 +106,7 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 ## When a node is lost
 
-**Status: in progress.** Built, not merged: traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Not built: the standby copy, failover, fencing without an operator, and DRBD.
+**Status: in progress.** Merged: traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Not built: the standby copy, failover, fencing without an operator, and DRBD.
 
 Today the master stops sending traffic to a node after 30 seconds without a report. It then replaces workloads without volumes. One with volumes waits until an operator runs `kt node fence`, and also for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
@@ -114,7 +114,7 @@ Today the master stops sending traffic to a node after 30 seconds without a repo
 
 In the benchmark, requests stopped failing 31 seconds after a node lost power, against 10 for Docker Swarm. Nearly all of it is the 30 seconds that the master waits, which should stay careful: a short network problem must not make a node count as lost. Traefik can react sooner by itself.
 
-Built and tested, not merged:
+Built, tested, and merged:
 
 - [x] **A short connection timeout** of 2 seconds. Traefik waited 30 seconds by default to connect to a node that is gone.
 - [x] **Retry** a request that could not connect, up to 4 tries. A request that an instance has received is not sent again, so nothing changes data twice.
@@ -160,8 +160,8 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 ### To decide
 
 - [ ] Whether a snapshot every 30 seconds is cheap enough, also with Btrfs quotas on. Measure the two together.
-- [ ] Whether the standby copy counts toward the storage limit of the Box.
-- [ ] How the standby is chosen, and what happens when it is lost too.
+- [x] Whether the standby copy counts toward the storage limit of the Box. No: the limit covers what the application stores. `kt` shows the space of the copy separately.
+- [x] How the standby is chosen, and what happens when it is lost too. The manifest names the node, and the master never picks another. When it is lost, the application goes on, and an alert says that there is no current copy, until the operator names another node.
 
 ### Order
 
