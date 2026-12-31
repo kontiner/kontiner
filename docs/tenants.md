@@ -1,0 +1,86 @@
+# Tenant API for test clusters
+
+Use a separate test cluster. Upgrade the master and every worker together before trying this branch. Do not host mutually untrusted customers on it. The network, quotas and certificate lifecycle still need live acceptance tests.
+
+## Identify callers
+
+Issue identities on the master. Keep the Platform private key in the hosting service.
+
+```sh
+kt master user create cargo --role platform --out ./cargo
+kt master user create alice --role tenant-admin --tenant red --out ./alice
+kt master user create ci --role tenant-deployer --tenant red --out ./ci
+```
+
+Use the private HTTPS listener. Tenant certificates bind the caller to one tenant. Platform chooses the tenant on each request. Its routes exclude node management and system Boxes. Operators retain their cluster-wide privileges.
+
+| Caller | Tenant routes |
+| --- | --- |
+| Operator | Set and read quotas |
+| Platform | Set quotas, manage tenant Boxes, credentials and configuration, retire unused tenant volumes |
+| Tenant admin | Manage Boxes, their limits, Secrets and Configs within the named tenant |
+| Tenant deployer | Apply and roll back manifests, read Box status, limits, operations, logs, instances, volumes and quota usage |
+
+A deployer can change the code that runs. Give that role only to people trusted with the data available to the application.
+
+## Create a tenant and set its quota
+
+With an SDK client using the Platform certificate, create a scoped client and replace the quota. Check each returned error before proceeding.
+
+```go
+red, err := client.ForTenant("red")
+if err != nil { return err }
+_, err = red.SetTenantQuota(ctx, sdk.TenantQuota{
+    CPUMillis: 2000, MemBytes: 4 << 30, StorageBytes: 40 << 30,
+    Boxes: 8, Instances: 12, Operations: 2,
+})
+if err != nil { return err }
+status, err := red.TenantUsage(ctx)
+if err != nil { return err }
+fmt.Println(status.Quota, status.Used)
+```
+
+This uses PUT and GET on `/api/v1/tenants/red/quota`. PUT creates the tenant if absent. **Zero and omitted fields mean unlimited.** Quotas count desired limits at maximum replica count, one run per job and retained volume sizes. Active Box operations count toward the operations limit on apply. Lowering a quota leaves running instances alone. Give every capped resource an explicit limit. Use `SetBoxLimits` and `GetBoxLimits` for individual Boxes.
+
+Use `red.Apply` with logical names such as `web`. The master qualifies Box names, volume names and service sharing targets. A service named `db` shared by Box `data` is available as `db.data` inside that tenant. A hostname belongs to one tenant across all paths. Tenant images use Box pull Secrets or anonymous registry access, including on cache hits. Keep a registry available when restarting workloads.
+
+The existing default namespace keeps its storage keys. Reserve names of the form `ktn-red--web` for the control plane. Check for existing names in that format before upgrading. Tenant names are lowercase DNS labels up to 32 characters without consecutive hyphens. The complete prefixed Box or volume name must fit in 63 characters. The default tenant continues using the original API.
+
+## Manifest additions
+
+Set `spec.labels` on the Box, for example `{project: shop, environment: staging}`. Labels follow revisions. They grant no permissions.
+
+A `Job` member uses the CronJob controller without a schedule. Use a unique job name for each migration. A finished run stays finished across reconciliation and history pruning. Removing the job and adding it again may start another run. Make the migration idempotent.
+
+```yaml
+apiVersion: kontiner.io/v1alpha1
+kind: Box
+metadata: {name: migrations}
+spec:
+  labels: {project: shop, environment: staging}
+  members: [{kind: Job, name: schema-v2}]
+---
+apiVersion: kontiner.io/v1alpha1
+kind: Job
+metadata: {name: schema-v2}
+spec:
+  job:
+    image: registry.example.org/shop/migrate:v2
+    resources:
+      requests: {cpu: 100m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 128Mi, storage: 1Gi}
+```
+
+## Wildcard HTTPS
+
+Run `scripts/renew-wildcard.sh` daily on the operator host with Certbot, OpenSSL, and an installed DNS authenticator that accepts a credentials file. Set `KONTINER_ZONE` to the application zone, `KONTINER_EMAIL` to the ACME contact, `KONTINER_DNS_PLUGIN` to the installed plugin name such as `dns-cloudflare`, `KONTINER_DNS_CREDENTIALS` to a mode 0600 credentials file and `KONTINER_KT` to the absolute path of kt. Verify the operator context before running it. Running the script accepts the ACME terms and requests a real certificate. Confirm the zone and provider first.
+
+Set `tlsRef: platform-wildcard` on matching Ingresses. The key stays in the Traefik system Box. The master verifies the key pair, validity period and hostname before handing it to the ingress controller.
+
+## Volume deletion
+
+Deleting a Box keeps its volumes. After the retention period and explicit authorization, an operator or scoped Platform client can call `DeleteVolume(ctx, name)`. HTTP 202 means deletion was queued. An active reference, standby, move, missing worker identity or ambiguous copy blocks deletion. The worker checks the immutable volume ID and the writer lock. The master releases the size reservation after acknowledgement and keeps the name retired permanently. Backups have their own retention policy.
+
+## Acceptance before customer use
+
+Test two tenants on different nodes and on the same node. Check service sharing, private and metadata destinations, port 25, DNS, ingress, image permissions, concurrent quota changes and rollback. Test restore fencing and volume deletion on disposable data. Verify certificate issuance, renewal and the certificate actually served over HTTPS. Keep customer access disabled until the isolation review and operational tests are complete.

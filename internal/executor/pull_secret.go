@@ -7,6 +7,7 @@ import (
 
 	"github.com/savana-id/kontiner/internal/agent"
 	"github.com/savana-id/kontiner/internal/image"
+	"github.com/savana-id/kontiner/internal/tenant"
 )
 
 // pullContext returns ctx carrying the credentials of the workload's
@@ -16,6 +17,9 @@ import (
 // credentials. Earlier Secrets win for a host; the node's own
 // registry-auth.json is the fallback for hosts none of them names.
 func (e *Executor) pullContext(ctx context.Context, in *inst) (context.Context, error) {
+	if tenant.Owner(in.a.Box) != tenant.Default {
+		ctx = image.WithoutNodeCredentials(ctx)
+	}
 	refs := in.a.Spec.ImagePullSecrets
 	if len(refs) == 0 {
 		return ctx, nil

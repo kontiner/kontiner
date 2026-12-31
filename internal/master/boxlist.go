@@ -11,14 +11,15 @@ import (
 
 // BoxSummary is one row of the Box list.
 type BoxSummary struct {
-	Name                  string    `json:"name"`
-	Revision              int64     `json:"revision"`
-	LastSucceededRevision int64     `json:"lastSucceededRevision,omitempty"`
-	LastOperation         string    `json:"lastOperation,omitempty"`
-	LastOperationPhase    string    `json:"lastOperationPhase,omitempty"`
-	Instances             int       `json:"instances"`
-	Ready                 int       `json:"ready"`
-	UpdatedAt             time.Time `json:"updatedAt"`
+	Labels                map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Name                  string            `json:"name"`
+	Revision              int64             `json:"revision"`
+	LastSucceededRevision int64             `json:"lastSucceededRevision,omitempty"`
+	LastOperation         string            `json:"lastOperation,omitempty"`
+	LastOperationPhase    string            `json:"lastOperationPhase,omitempty"`
+	Instances             int               `json:"instances"`
+	Ready                 int               `json:"ready"`
+	UpdatedAt             time.Time         `json:"updatedAt"`
 }
 
 // ListBoxes summarizes every Box, sorted by name. It reads each kind of
@@ -35,7 +36,7 @@ func (m *Master) ListBoxes() ([]BoxSummary, error) {
 		if err := json.Unmarshal(it.Value, &rec); err != nil {
 			return nil, err
 		}
-		out = append(out, BoxSummary{Name: rec.Name, Revision: rec.Revision, UpdatedAt: rec.UpdatedAt})
+		out = append(out, BoxSummary{Labels: rec.Bundle.Labels, Name: rec.Name, Revision: rec.Revision, UpdatedAt: rec.UpdatedAt})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	states, err := m.KV.List(boxStateKey(""))

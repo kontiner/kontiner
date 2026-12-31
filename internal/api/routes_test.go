@@ -21,6 +21,29 @@ import (
 // routeRoles is every API route and the roles that may call it. A new route
 // must be added here. "anyone" needs no certificate.
 var routeRoles = map[string]string{
+	"DELETE /api/v1/tenants/{tenant}/volumes/{name}":                "platform",
+	"GET /api/v1/tenants/{tenant}/volumes":                          "platform admin tenantci",
+	"GET /api/v1/tenants/{tenant}/instances":                        "platform admin tenantci",
+	"POST /api/v1/tenants/{tenant}/boxes/{name}/delete":             "platform admin",
+	"GET /api/v1/tenants/{tenant}/boxes/{name}/secrets":             "platform admin",
+	"GET /api/v1/tenants/{tenant}/operations/{id}/result":           "platform admin tenantci",
+	"DELETE /api/v1/volumes/{name}":                                 "operator",
+	"GET /api/v1/tenants/{tenant}/logs":                             "platform admin tenantci",
+	"GET /api/v1/tenants/{tenant}/operations/{id}":                  "platform admin tenantci",
+	"PUT /api/v1/tenants/{tenant}/quota":                            "operator platform",
+	"GET /api/v1/tenants/{tenant}/quota":                            "operator platform admin tenantci",
+	"POST /api/v1/tenants/{tenant}/apply":                           "platform admin tenantci",
+	"GET /api/v1/tenants/{tenant}/boxes":                            "platform admin tenantci",
+	"GET /api/v1/tenants/{tenant}/boxes/{name}":                     "platform admin tenantci",
+	"DELETE /api/v1/tenants/{tenant}/boxes/{name}":                  "platform admin",
+	"POST /api/v1/tenants/{tenant}/boxes/{name}/rollback":           "platform admin tenantci",
+	"GET /api/v1/tenants/{tenant}/boxes/{name}/limits":              "platform admin tenantci",
+	"PATCH /api/v1/tenants/{tenant}/boxes/{name}/limits":            "platform admin",
+	"PUT /api/v1/tenants/{tenant}/boxes/{name}/secrets/{secret}":    "platform admin",
+	"DELETE /api/v1/tenants/{tenant}/boxes/{name}/secrets/{secret}": "platform admin",
+	"PUT /api/v1/tenants/{tenant}/boxes/{name}/configs/{config}":    "platform admin",
+	"DELETE /api/v1/tenants/{tenant}/boxes/{name}/configs/{config}": "platform admin",
+
 	"POST /api/v1/enroll": "anyone",
 
 	"POST /api/v1/renew":                                     "worker",
@@ -131,7 +154,7 @@ var routeRoles = map[string]string{
 }
 
 // roleNames are the roles as routeRoles names them.
-var roleNames = map[string]string{"operator": ca.RoleOperator, "deployer": ca.RoleDeployer, "worker": ca.RoleWorker,
+var roleNames = map[string]string{"platform": ca.RolePlatform, "admin": ca.RoleTenantAdmin, "tenantci": ca.RoleTenantDeployer, "operator": ca.RoleOperator, "deployer": ca.RoleDeployer, "worker": ca.RoleWorker,
 	"box": ca.RoleBox, "monitoring": ca.RoleMonitoring, "ingress": ca.RoleIngress}
 
 var pathParam = regexp.MustCompile(`\{[a-z]+\}`)
@@ -161,6 +184,9 @@ func newRouteCaller(t *testing.T) *routeCaller {
 
 func (c *routeCaller) cert(role string, boxes ...string) *x509.Certificate {
 	c.t.Helper()
+	if (role == ca.RoleTenantAdmin || role == ca.RoleTenantDeployer) && len(boxes) == 0 {
+		boxes = []string{"ghost"}
+	}
 	var certPEM []byte
 	var err error
 	if role == ca.RoleBox {

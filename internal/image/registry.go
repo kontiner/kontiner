@@ -63,7 +63,7 @@ func (r Registry) options(ctx context.Context) []remote.Option {
 	if c := CredentialsFrom(ctx); c != nil {
 		chain = append(chain, c)
 	}
-	if r.Keychain != nil {
+	if r.Keychain != nil && !tenantPull(ctx) {
 		chain = append(chain, r.Keychain)
 	}
 	kc := authn.NewMultiKeychain(chain...) // none: anonymous
@@ -150,7 +150,7 @@ func matches(want Platform, os, arch, variant string) bool {
 
 // Resolve returns the digest of the platform image a tag points to.
 func (r Registry) Resolve(ctx context.Context, ref Reference, plat Platform) (Digest, error) {
-	nref, err := nameRef(ref, Digest{})
+	nref, err := nameRef(ref, ref.Digest)
 	if err != nil {
 		return Digest{}, err
 	}

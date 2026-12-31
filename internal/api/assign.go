@@ -18,6 +18,8 @@ import (
 // echoes it in its reports, and a report under another epoch is refused
 // until the agent has fetched this list again (CodeStaleEpoch).
 type AssignmentList struct {
+	ReportVolumeIDs   bool                `json:"reportVolumeIDs,omitempty"`
+	DeleteVolumes     map[string]string   `json:"deleteVolumes,omitempty"`
 	FenceEpoch        uint64              `json:"fenceEpoch"`
 	ControlPlaneEpoch int64               `json:"controlPlaneEpoch"`
 	Items             []master.Assignment `json:"items"`
@@ -72,6 +74,8 @@ type LogSink struct {
 
 // InstanceReport carries a worker's instance statuses.
 type InstanceReport struct {
+	DeletedVolumes    map[string]string       `json:"deletedVolumes,omitempty"`
+	VolumeIDs         map[string]string       `json:"volumeIDs,omitempty"`
 	FenceEpoch        uint64                  `json:"fenceEpoch"`
 	ControlPlaneEpoch int64                   `json:"controlPlaneEpoch"`
 	Instances         []master.InstanceStatus `json:"instances"`
@@ -140,6 +144,14 @@ func (s *Server) nodeAssignments(w http.ResponseWriter, r *http.Request, id Iden
 	}
 	list := AssignmentList{FenceEpoch: epoch, ControlPlaneEpoch: s.controlPlaneEpoch(), Items: items, Volumes: vols, Network: &plan, RestoreHold: held,
 		MasterVersion: s.M.Version, AgentVersion: node.AgentVersion, NodeUsage: true, VolumeUsage: true}
+	list.ReportVolumeIDs = true
+	if !held {
+		list.DeleteVolumes, err = s.M.VolumeDeletions(id.Name)
+		if err != nil {
+			fromError(w, err)
+			return
+		}
+	}
 	if list.VolumeSizes, list.MeasureVolumes, err = s.M.NodeVolumeSizes(node, s.now()); err != nil {
 		fromError(w, err)
 		return
@@ -217,6 +229,18 @@ func (s *Server) reportInstances(w http.ResponseWriter, r *http.Request, id Iden
 	if err != nil {
 		fromError(w, err)
 		return
+	}
+	for name, want := range rep.DeletedVolumes {
+		if err := s.M.ConfirmVolumeDeletion(id.Name, name, want); err != nil {
+			fromError(w, err)
+			return
+		}
+	}
+	if rep.VolumeIDs != nil {
+		if err := s.M.ReportVolumeIDs(id.Name, rep.VolumeIDs); err != nil {
+			fromError(w, err)
+			return
+		}
 	}
 	if err := s.M.ConfirmAfterRestore(id.Name, rep.Unlisted, rep.Volumes, s.now()); err != nil {
 		fromError(w, err)

@@ -551,3 +551,20 @@ func TestCronJobOverdueRunReservesUntilStopped(t *testing.T) {
 		t.Errorf("stopped: %+v", got)
 	}
 }
+
+func TestRunOnceWithoutSchedule(t *testing.T) {
+	l := newLab(t, node("a", 4000))
+	l.behave["done"] = "done"
+	doc := strings.ReplaceAll(cronDoc("", "done", "", true), "kind: CronJob", "kind: Job")
+	if op := l.until(l.applyDoc(doc).ID, nil); op.Phase != operation.Succeeded {
+		t.Fatal(op)
+	}
+	for range 5 {
+		l.step()
+	}
+	l.tick("@daily")
+	st := l.cronState()
+	if len(st.Runs) != 1 || st.Runs[0].Phase != RunSucceeded {
+		t.Fatalf("%+v", st)
+	}
+}

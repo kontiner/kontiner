@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 )
 
 // Resolver resolves a reference (possibly a tag) to a concrete digest for a
@@ -28,11 +30,10 @@ type Puller struct {
 }
 
 // Ensure makes sure the image's rootfs is cached and returns its digest. It
-// resolves a tag to a digest and is a no-op when the rootfs is already
+// checks registry access before reusing layers that have already been
 // cached. The image is extracted into a private staging directory and moved
 // into the cache only when complete, so a failed or concurrent pull never
-// touches another pull's entry. A reference pinned by digest is fetched
-// without resolving.
+// touches another pull's entry.
 func (p Puller) Ensure(ctx context.Context, ref Reference, plat Platform) (Digest, error) {
 	dig := ref.Digest
 	if dig.IsZero() {
@@ -44,6 +45,23 @@ func (p Puller) Ensure(ctx context.Context, ref Reference, plat Platform) (Diges
 	}
 
 	if p.Cache.Has(dig) {
+		// Resolving a tag has already checked repository access. A pinned
+		// digest must prove access too, even when the layers are local.
+		if !ref.Digest.IsZero() {
+			_, err := os.Stat(filepath.Join(p.Cache.Dir(dig), pulledMarker))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return Digest{}, err
+			}
+			// Operator-imported images remain available for offline bootstrap.
+			if err == nil || tenantPull(ctx) || CredentialsFrom(ctx) != nil {
+				if p.Resolver == nil {
+					return Digest{}, errors.New("no registry resolver for cached image")
+				}
+				if _, err := p.Resolver.Resolve(ctx, ref, plat); err != nil {
+					return Digest{}, fmt.Errorf("authorize cached %s: %w", ref, err)
+				}
+			}
+		}
 		return dig, nil
 	}
 

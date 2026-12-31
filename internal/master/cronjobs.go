@@ -41,8 +41,9 @@ type CronRun struct {
 
 // CronJobState is the controller's record of one CronJob.
 type CronJobState struct {
-	Box  string `json:"box"`
-	Name string `json:"name"`
+	StartedOnce bool   `json:"startedOnce,omitempty"`
+	Box         string `json:"box"`
+	Name        string `json:"name"`
 	// LastSchedule is the latest activation handled (run, skipped, or
 	// passed while suspended); the next one is computed from it.
 	LastSchedule time.Time `json:"lastSchedule"`
@@ -221,6 +222,23 @@ func (c *cronCtl) step(rec BoxRecord, cj manifest.Named[manifest.CronJobSpec], s
 	}
 	if spec.Suspend {
 		st.LastSchedule = c.now // runs missed while suspended are not caught up
+	} else if spec.RunOnce {
+		// An assignment recovered by adopt also counts. Keep the marker
+		// independently of history so pruning cannot re-run a migration.
+		if len(st.Runs) > 0 {
+			st.StartedOnce = true
+		}
+		if !st.StartedOnce {
+			waiting, err := c.start(rec, cj, st, CronRun{Revision: rec.Revision, Scheduled: c.now.UTC()})
+			if err != nil {
+				return err
+			}
+			st.Waiting = waiting
+			st.StartedOnce = waiting == ""
+			if st.StartedOnce {
+				st.LastSchedule = c.now
+			}
+		}
 	} else if err := c.due(rec, cj, st); err != nil {
 		return err
 	}

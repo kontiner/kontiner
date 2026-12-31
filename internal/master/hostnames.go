@@ -3,8 +3,10 @@ package master
 import (
 	"errors"
 	"fmt"
+	"github.com/savana-id/kontiner/internal/tenant"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/savana-id/kontiner/internal/ingress"
 	"github.com/savana-id/kontiner/internal/manifest"
@@ -37,6 +39,15 @@ func (m *Master) claimedTwice(box string, of map[string]string) ([]string, error
 			continue
 		}
 		for c := range claims(&rec.Bundle) {
+			if tenant.Owner(box) != tenant.Owner(rec.Name) {
+				host, _, _ := strings.Cut(c, "/")
+				for candidate := range of {
+					h, _, _ := strings.Cut(candidate, "/")
+					if h == host {
+						twice[candidate] = true
+					}
+				}
+			}
 			if _, ok := of[c]; ok {
 				twice[c] = true
 			}

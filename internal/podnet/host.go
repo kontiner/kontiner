@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/savana-id/kontiner/internal/tenant"
 	"net/netip"
 	"os/exec"
 	"slices"
@@ -100,11 +101,20 @@ func Ruleset(f Firewall) string {
 		}
 	}
 	sort.Strings(boxes)
-	var sets, sameBox strings.Builder
+	var sets, sameBox, input, egress strings.Builder
+	var outbound strings.Builder
 	for i, b := range boxes {
 		ips := append([]string(nil), f.Boxes[b]...)
 		sort.Strings(ips)
 		ips = slices.Compact(ips)
+		if tenant.Owner(b) != tenant.Default {
+			fmt.Fprintf(&outbound, "\t\tip saddr @box%d ct direction original tcp dport 25 drop\n", i)
+			if subnet, err := netip.ParsePrefix(f.Subnet); err == nil {
+				fmt.Fprintf(&input, "\t\tip saddr @box%d ip daddr %s udp dport 53 accept\n", i, Gateway(subnet))
+			}
+			fmt.Fprintf(&input, "\t\tip saddr @box%d ct direction original drop\n", i)
+			fmt.Fprintf(&egress, "\t\tip saddr @box%[1]d ct direction original ip daddr @peers drop\n\t\tip saddr @box%[1]d ct direction original ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 } drop\n", i)
+		}
 		fmt.Fprintf(&sets, "\tset box%d {\n\t\ttype ipv4_addr\n\t\tcomment \"box %s\"\n\t\telements = { %s }\n\t}\n", i, b, strings.Join(ips, ", "))
 		fmt.Fprintf(&sameBox, "\t\tip saddr @box%d ip daddr @box%d accept\n", i, i)
 	}
@@ -148,6 +158,11 @@ func Ruleset(f Firewall) string {
 	if f.KernelPorts {
 		kernel = fmt.Sprintf("\t\tct mark %d ct status dnat ip daddr %s accept\n", ProxyMark, f.ClusterCIDR)
 	}
+	bridgeRules := outbound.String() + sameBox.String()
+	if egress.Len() > 0 {
+		// Explicit service and intra-Box exceptions precede outbound filtering.
+		sameBox.WriteString(egress.String())
+	}
 	c := f.ClusterCIDR
 	return fmt.Sprintf(`table inet kontiner
 delete table inet kontiner
@@ -158,7 +173,7 @@ table inet kontiner {
 %[5]s	chain input {
 		type filter hook input priority filter; policy accept;
 		meta l4proto 4 ip saddr != @peers drop # IP-in-IP (not "ipip": that name is protocol 94)
-	}
+%[10]s	}
 	chain forward {
 		type filter hook forward priority filter; policy accept;
 		oifname "%[7]s" tcp flags syn tcp option maxseg size set rt mtu
@@ -186,10 +201,10 @@ table bridge kontiner {
 		type filter hook forward priority filter; policy accept;
 		meta ibrname != "%[9]s" accept
 		ether type ip6 drop
-%[6]s		ip saddr %[1]s ip daddr %[1]s drop
+%[11]s		ip saddr %[1]s ip daddr %[1]s drop
 	}
 }
-`, c, f.Subnet, ProxyMark, elements, sets.String(), sameBox.String(), Tunnel, kernel, Bridge)
+`, c, f.Subnet, ProxyMark, elements, sets.String(), outbound.String()+sameBox.String(), Tunnel, kernel, Bridge, input.String(), bridgeRules)
 }
 
 // sharedAccess lists the firewall elements of the shared Services with
@@ -208,11 +223,26 @@ func sharedAccess(f Firewall, udp bool) (open, pairs []string) {
 				dst = append(dst, fmt.Sprintf("%s . %d", a, sh.Port))
 			}
 		}
-		if slices.Contains(sh.Clients, AllBoxes) {
-			open = append(open, dst...)
-			continue
+		clients := sh.Clients
+		if slices.Contains(clients, AllBoxes) {
+			clients = nil
+			cross := false
+			for b := range f.Boxes {
+				if sh.Allows(b) {
+					clients = append(clients, b)
+				} else {
+					cross = true
+				}
+			}
+			if !cross && tenant.Owner(sh.Box) == tenant.Default {
+				open = append(open, dst...)
+				continue
+			}
 		}
-		for _, c := range sh.Clients {
+		for _, c := range clients {
+			if !sh.Allows(c) {
+				continue
+			}
 			if c == sh.Box {
 				continue // its own Box is already allowed in
 			}

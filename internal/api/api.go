@@ -63,10 +63,12 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/savana-id/kontiner/internal/tenant"
 	"io"
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/savana-id/kontiner/internal/ca"
@@ -176,6 +178,7 @@ func (s *Server) routes() (*router, error) {
 		return nil, err
 	}
 	mux := &router{ServeMux: http.NewServeMux()}
+	s.tenantRoutes(mux)
 	mux.HandleFunc("POST /api/v1/enroll", s.enroll)
 	mux.HandleFunc("POST /api/v1/renew", s.requireID(s.renew, ca.RoleWorker))
 	mux.HandleFunc("POST /api/v1/nodes/{name}/status", s.requireID(s.nodeStatus, ca.RoleWorker))
@@ -233,9 +236,10 @@ type ctxIdentity struct{}
 
 // Identity is the authenticated caller.
 type Identity struct {
-	Name string
-	Role string
-	Cert *x509.Certificate
+	Tenant string
+	Name   string
+	Role   string
+	Cert   *x509.Certificate
 	// Boxes limits a deployer to these Boxes; nil means every Box.
 	Boxes []string
 }
@@ -246,6 +250,12 @@ func (id Identity) MayUseBox(box string) bool {
 	if master.SystemBox(box) {
 		return id.Role == ca.RoleOperator
 	}
+	if id.Tenant != "" {
+		return tenant.Owner(box) == id.Tenant
+	}
+	if id.Role == ca.RoleDeployer && tenant.Owner(box) != tenant.Default {
+		return false
+	}
 	if id.Role != ca.RoleDeployer || id.Boxes == nil {
 		return true
 	}
@@ -254,7 +264,12 @@ func (id Identity) MayUseBox(box string) bool {
 
 // Caller is the identity recorded on operations: role and name, so the same
 // name under another role is a different caller.
-func (id Identity) Caller() string { return id.Role + "/" + id.Name }
+func (id Identity) Caller() string {
+	if id.Tenant != "" {
+		return id.Role + "/" + id.Tenant + "/" + id.Name
+	}
+	return id.Role + "/" + id.Name
+}
 
 func identity(r *http.Request) (Identity, bool) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
@@ -269,7 +284,17 @@ func identity(r *http.Request) (Identity, bool) {
 	if !ok {
 		return Identity{}, false
 	}
-	return Identity{Name: leaf.Subject.CommonName, Role: role, Cert: leaf, Boxes: boxes}, true
+	var scope string
+	if role == ca.RoleTenantAdmin || role == ca.RoleTenantDeployer {
+		if len(leaf.URIs) != 1 || leaf.URIs[0].Scheme != "kontiner-tenant" || leaf.URIs[0].Host != "tenant" {
+			return Identity{}, false
+		}
+		scope = strings.TrimPrefix(leaf.URIs[0].Path, "/")
+		if !tenant.Valid(scope) || scope == tenant.Default {
+			return Identity{}, false
+		}
+	}
+	return Identity{Tenant: scope, Name: leaf.Subject.CommonName, Role: role, Cert: leaf, Boxes: boxes}, true
 }
 
 // authorize returns the caller if it has one of roles, writing the error

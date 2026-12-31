@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/savana-id/kontiner/internal/instance"
 	"github.com/savana-id/kontiner/internal/master"
 	"github.com/savana-id/kontiner/internal/podnet"
+	"github.com/savana-id/kontiner/internal/volume"
 )
 
 // Executor runs instances on this node. Start and Stop must be idempotent
@@ -325,6 +328,28 @@ func (s *Syncer) Sync(ctx context.Context) error {
 			errs = append(errs, fmt.Sprintf("network: %v", err))
 		}
 	}
+	deleted := map[string]string{}
+	if s.Volumes != nil && !list.RestoreHold {
+		for name, want := range list.DeleteVolumes {
+			if !volume.ValidName(name) || want == "" {
+				continue
+			}
+			if _, err := os.Stat(filepath.Dir(s.Volumes.Store.Path(name))); errors.Is(err, os.ErrNotExist) {
+				deleted[name] = want
+				continue
+			}
+			v, err := s.Volumes.Store.Get(name)
+			if err != nil || v.ID != want || v.PendingMove != "" || v.OwnerNode != s.Volumes.Node {
+				errs = append(errs, "refusing deletion of unverified volume "+name)
+				continue
+			}
+			if err := s.Volumes.Store.Delete(ctx, name); err != nil {
+				errs = append(errs, err.Error())
+			} else {
+				deleted[name] = want
+			}
+		}
+	}
 	if s.Volumes != nil && len(list.Volumes) > 0 {
 		created, verrs := s.Volumes.Ensure(ctx, list.Volumes, s.Log)
 		errs = append(errs, verrs...)
@@ -392,6 +417,7 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		}
 	}
 	sort.Strings(report.Unlisted)
+	report.DeletedVolumes = deleted
 	report.Volumes = []string{} // no volume store: no copies
 	if s.Volumes != nil {
 		names, err := s.Volumes.Names()
@@ -400,6 +426,14 @@ func (s *Syncer) Sync(ctx context.Context) error {
 			errs = append(errs, fmt.Sprintf("list volumes: %v", err))
 		} else {
 			report.Volumes = names
+			if list.ReportVolumeIDs {
+				report.VolumeIDs = map[string]string{}
+				for _, n := range names {
+					if v, e := s.Volumes.Store.Get(n); e == nil && v.PendingMove == "" {
+						report.VolumeIDs[n] = v.ID
+					}
+				}
+			}
 		}
 	}
 	res, err := s.API.ReportInstances(ctx, report)

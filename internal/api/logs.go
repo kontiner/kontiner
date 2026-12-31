@@ -160,7 +160,7 @@ func (s *Server) getLogs(w http.ResponseWriter, r *http.Request, id Identity) {
 	for _, in := range all {
 		match := (kind == "box" && in.Box == name) || (kind == "workload" && in.Workload == name) ||
 			(kind == "instance" && in.ID == name)
-		if match && (id.Role != ca.RoleDeployer || (in.Box != "" && id.MayUseBox(in.Box))) {
+		if match && (id.Role != ca.RoleDeployer && id.Tenant == "" || (in.Box != "" && id.MayUseBox(in.Box))) {
 			picked = append(picked, in)
 		}
 	}

@@ -302,7 +302,8 @@ func runMasterUserIssue(verb string, args []string, usage string, stdout, stderr
 	fs := flag.NewFlagSet("kt master user "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "/var/lib/kontiner", "master data directory")
-	role := fs.String("role", "operator", "operator (people), deployer (CI: apply and its own operations), or monitoring (Prometheus: metrics only)")
+	tenantName := fs.String("tenant", "", "tenant for tenant-admin or tenant-deployer")
+	role := fs.String("role", "operator", "operator, deployer, monitoring, platform, tenant-admin or tenant-deployer")
 	out := fs.String("out", "", "directory to write client.crt, client.key, ca.crt (created, mode 0700)")
 	validFor := fs.Duration("valid-for", 0, "certificate lifetime (default: 720h for deployer, 8760h otherwise; 1h-8760h; the public listener accepts at most 720h)")
 	storeOpts := etcdFlags(fs)
@@ -316,10 +317,20 @@ func runMasterUserIssue(verb string, args []string, usage string, stdout, stderr
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	roles := map[string]string{"operator": ca.RoleOperator, "monitoring": ca.RoleMonitoring, "deployer": ca.RoleDeployer}
+	roles := map[string]string{"platform": ca.RolePlatform, "tenant-admin": ca.RoleTenantAdmin, "tenant-deployer": ca.RoleTenantDeployer, "operator": ca.RoleOperator, "monitoring": ca.RoleMonitoring, "deployer": ca.RoleDeployer}
 	r, ok := roles[*role]
+	if r == ca.RoleTenantAdmin || r == ca.RoleTenantDeployer {
+		if len(boxes) > 0 || *tenantName == "" {
+			fmt.Fprintln(stderr, "tenant roles require --tenant and forbid --box")
+			return 2
+		}
+		boxes = append(boxes, *tenantName)
+	} else if *tenantName != "" {
+		fmt.Fprintln(stderr, "--tenant requires a tenant role")
+		return 2
+	}
 	if !ok || *out == "" {
-		fmt.Fprintln(stderr, "--role must be operator, deployer, or monitoring, and --out is required")
+		fmt.Fprintln(stderr, "--role must be operator, platform, tenant-admin, tenant-deployer, deployer, or monitoring, and --out is required")
 		return 2
 	}
 	m, err := master.OpenAuthority(*dataDir)

@@ -234,10 +234,11 @@ func (c *Client) WaitOperation(ctx context.Context, id string, o WaitOptions) (*
 // Box is a Box's desired revision, last successful revision, latest
 // operation, and its instances.
 type Box struct {
-	Name     string    `json:"name"`
-	Revision int64     `json:"revision"`
-	Digest   string    `json:"digest"`
-	Updated  time.Time `json:"updatedAt"`
+	Labels   map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Name     string            `json:"name"`
+	Revision int64             `json:"revision"`
+	Digest   string            `json:"digest"`
+	Updated  time.Time         `json:"updatedAt"`
 	// LastSucceededRevision is the revision last rolled out completely.
 	LastSucceededRevision int64       `json:"lastSucceededRevision,omitempty"`
 	LastOperation         string      `json:"lastOperation,omitempty"`
@@ -346,7 +347,8 @@ type Instance struct {
 type boxWire struct {
 	Box
 	Bundle struct {
-		Members []BoxMember `json:"members"`
+		Labels  map[string]string `json:"labels"`
+		Members []BoxMember       `json:"members"`
 		Agents  []struct {
 			Plugin   string `json:"plugin"`
 			Workload string `json:"workload"`
@@ -412,6 +414,7 @@ func (c *Client) GetBox(ctx context.Context, name string) (*Box, error) {
 		return nil, err
 	}
 	b := w.Box
+	b.Labels = w.Bundle.Labels
 	b.Members = w.Bundle.Members
 	for i := range b.Instances {
 		b.Instances[i].Box = b.Name

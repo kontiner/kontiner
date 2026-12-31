@@ -206,7 +206,7 @@ func TestRegistryAuth(t *testing.T) {
 		})
 	})
 	r.push_ = &authn.Basic{Username: "ci", Password: "push-secret"}
-	r.push("private:1", r.image("linux", "amd64", layerTar(t, ent{name: "f", body: "x"})))
+	dig := r.push("private:1", r.image("linux", "amd64", layerTar(t, ent{name: "f", body: "x"})))
 	anon := r.client()
 	if _, err := anon.Resolve(context.Background(), r.ref("private:1"), amd64); err == nil {
 		t.Error("anonymous pull succeeded")
@@ -215,6 +215,18 @@ func TestRegistryAuth(t *testing.T) {
 	withCreds.Keychain = StaticKeychain{r.host: {Username: "worker", Password: "pull-secret"}}
 	if _, err := (Puller{Resolver: withCreds, Fetcher: withCreds, Cache: NewCache(t.TempDir())}).Ensure(context.Background(), r.ref("private:1"), amd64); err != nil {
 		t.Fatalf("pull with credentials: %v", err)
+	}
+	puller := Puller{Resolver: withCreds, Fetcher: withCreds, Cache: NewCache(t.TempDir())}
+	pinned := r.ref("private@" + dig.String())
+	if _, err := puller.Ensure(t.Context(), pinned, amd64); err != nil {
+		t.Fatal(err)
+	}
+	scoped := WithoutNodeCredentials(t.Context())
+	if _, err := puller.Ensure(scoped, pinned, amd64); err == nil {
+		t.Fatal("tenant used node credentials on cache hit")
+	}
+	if _, err := puller.Ensure(WithCredentials(scoped, StaticKeychain{r.host: {Username: "worker", Password: "pull-secret"}}), pinned, amd64); err != nil {
+		t.Fatal(err)
 	}
 	wrong := r.client()
 	wrong.Keychain = StaticKeychain{r.host: authn.AuthConfig{Username: "worker", Password: "nope"}}

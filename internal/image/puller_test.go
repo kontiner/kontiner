@@ -170,3 +170,25 @@ func TestRootFSPrepareUncachedFails(t *testing.T) {
 		t.Fatal("expected error preparing an uncached image")
 	}
 }
+
+func TestPinnedCacheRequiresRepositoryAccess(t *testing.T) {
+	dig := testDigest(t, 'b')
+	ref, err := ParseReference("registry.lab.example/team/app@" + dig.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeResolver{dig: dig}
+	f := &fakeFetcher{}
+	p := Puller{Resolver: r, Fetcher: f, Cache: NewCache(t.TempDir())}
+	if _, err := p.Ensure(t.Context(), ref, CurrentPlatform()); err != nil {
+		t.Fatal(err)
+	}
+	r.fail = true
+	if _, err := p.Ensure(t.Context(), ref, CurrentPlatform()); err == nil {
+		t.Fatal("cached pull without permission")
+	}
+	r.fail = false
+	if _, err := p.Ensure(t.Context(), ref, CurrentPlatform()); err != nil || f.calls != 1 || r.calls != 2 {
+		t.Fatal(err, f.calls, r.calls)
+	}
+}

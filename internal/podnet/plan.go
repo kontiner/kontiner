@@ -12,6 +12,7 @@ package podnet
 
 import (
 	"fmt"
+	"github.com/savana-id/kontiner/internal/tenant"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -93,7 +94,7 @@ func (s SharedService) Name() string { return Name(s.Service, s.Box) }
 // Allows reports whether instances of box may use the Service. Its own
 // Box always may.
 func (s SharedService) Allows(box string) bool {
-	return box != "" && (box == s.Box || slices.Contains(s.Clients, AllBoxes) || slices.Contains(s.Clients, box))
+	return box != "" && tenant.Owner(box) == tenant.Owner(s.Box) && (box == s.Box || slices.Contains(s.Clients, AllBoxes) || slices.Contains(s.Clients, box))
 }
 
 // IngressAccess is the one exception to Box isolation: Sources (the

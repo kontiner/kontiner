@@ -40,7 +40,7 @@ func Render(b *Bundle) ([]byte, error) {
 			Spec       *yaml.Node `yaml:"spec"`
 		}{apiVersion, kind, Meta{name}, &n})
 	}
-	write(APIVersion, "Box", b.Box, BoxSpec{Members: b.Members, APIAccess: b.APIAccess})
+	write(APIVersion, "Box", b.Box, BoxSpec{Labels: b.Labels, Members: b.Members, APIAccess: b.APIAccess})
 	for _, x := range b.Workloads {
 		write(APIVersion, "Workload", x.Name, x.Spec)
 	}

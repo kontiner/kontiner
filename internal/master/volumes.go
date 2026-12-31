@@ -42,6 +42,11 @@ func (m *Master) CreateVolume(name, node, caller string, now time.Time) (VolumeR
 	if err := volume.ValidateName(name); err != nil {
 		return VolumeRequest{}, false, fmt.Errorf("%w: %v", ErrInvalidVolume, err)
 	}
+	if _, e := m.KV.Get(deletedPrefix + name); e == nil {
+		return VolumeRequest{}, false, ErrVolumeBusy
+	} else if !errors.Is(e, store.ErrNotFound) {
+		return VolumeRequest{}, false, e
+	}
 	if _, err := m.Nodes.Get(node); err != nil {
 		return VolumeRequest{}, false, err
 	}
@@ -83,13 +88,19 @@ func (m *Master) volumeRequests() (map[string]VolumeRequest, error) {
 	if err != nil {
 		return nil, err
 	}
+	deleted, err := m.KV.List(deletedPrefix)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]VolumeRequest{}
 	for k, it := range items {
 		var req VolumeRequest
 		if err := json.Unmarshal(it.Value, &req); err != nil {
 			return nil, err
 		}
-		out[strings.TrimPrefix(k, "volumerequest/")] = req
+		if _, ok := deleted[deletedPrefix+req.Name]; !ok {
+			out[strings.TrimPrefix(k, "volumerequest/")] = req
+		}
 	}
 	return out, nil
 }

@@ -43,6 +43,7 @@ func (s *Server) resourceRoutes(mux *router) {
 	mux.HandleFunc("GET /api/v1/ingresses", s.requireID(list(s.M.ListIngresses, func(x master.IngressSummary) string { return x.Box }), roles...))
 	mux.HandleFunc("GET /api/v1/autoscalers", s.requireID(list(s.M.ListAutoscalers, func(x master.AutoscalerSummary) string { return x.Box }), roles...))
 	mux.HandleFunc("GET /api/v1/volumes", s.requireID(list(s.M.ListVolumes, func(x master.VolumeSummary) string { return x.Box }), roles...))
+	mux.HandleFunc("DELETE /api/v1/volumes/{name}", s.requireID(s.deleteVolume, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/volumes", s.requireID(s.createVolume, ca.RoleOperator))
 	mux.HandleFunc("GET /api/v1/cronjobs", s.requireID(list(func() ([]master.CronJobSummary, error) { return s.M.ListCronJobs(s.now()) },
 		func(x master.CronJobSummary) string { return x.Box }), roles...))
@@ -85,5 +86,19 @@ func (s *Server) createVolume(w http.ResponseWriter, r *http.Request, id Identit
 		writeJSON(w, http.StatusCreated, v)
 	default:
 		writeJSON(w, http.StatusOK, v)
+	}
+}
+
+func (s *Server) deleteVolume(w http.ResponseWriter, r *http.Request, id Identity) {
+	err := s.M.DeleteVolume(r.PathValue("name"), id.Caller(), s.now())
+	switch {
+	case errors.Is(err, master.ErrVolumeBusy):
+		writeErr(w, 409, CodeConflict, err.Error())
+	case errors.Is(err, master.ErrInvalidVolume):
+		writeErr(w, 400, CodeInvalid, err.Error())
+	case err != nil:
+		fromError(w, err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
 	}
 }
