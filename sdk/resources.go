@@ -297,9 +297,9 @@ type Workload struct {
 	// PIDs is the most processes that each replica may have; 0 when no
 	// limit is set, and then it is 4096.
 	PIDs int64
-	// ScalingMode is ScalingManual, ScalingHorizontal, or
-	// ScalingVerticalRecommend. A workload that sets none has the one that
-	// Kontiner uses for it. It is "" when the master does not say.
+	// ScalingMode is ScalingHorizontal when an Autoscaler or the workload's
+	// scaling key changes the replicas, else ScalingManual or
+	// ScalingVerticalRecommend. It is "" when the master does not say.
 	ScalingMode string
 	Instances   []Instance
 	// Plugin is the plugin whose agent this is, or "". The master manages an
@@ -351,6 +351,11 @@ type boxWire struct {
 			Plugin   string `json:"plugin"`
 			Workload string `json:"workload"`
 		} `json:"agents"`
+		Autoscalers []struct {
+			Spec struct {
+				Workload string `json:"workload"`
+			} `json:"spec"`
+		} `json:"autoscalers"`
 		Workloads []struct {
 			Name string `json:"name"`
 			Spec struct {
@@ -388,7 +393,8 @@ type scaling struct {
 }
 
 // mode is the mode in effect, as WorkloadSpec.Autoscale of the master
-// decides it. With nothing set, a workload scales if it can.
+// decides it. With nothing set, a workload scales if it can: only in a Box that
+// was last applied to an older master.
 func (s scaling) mode(can bool) string {
 	switch {
 	case s.Mode != "":
@@ -415,6 +421,11 @@ func (c *Client) GetBox(ctx context.Context, name string) (*Box, error) {
 			Requests: wl.Spec.Resources.Requests.resources(), Limits: wl.Spec.Resources.Limits.resources(), PIDs: wl.Spec.Resources.Limits.PIDs}
 		if s := wl.Spec.Scaling; s != nil {
 			x.ScalingMode = s.mode(wl.Spec.Mode != ModeGlobal && len(wl.Spec.Volumes) == 0 && wl.Spec.Resources.Requests.CPU != "" && wl.Spec.Replicas > 0)
+		}
+		for _, a := range w.Bundle.Autoscalers {
+			if a.Spec.Workload == wl.Name {
+				x.ScalingMode = ScalingHorizontal
+			}
 		}
 		for _, v := range wl.Spec.Volumes {
 			x.Volumes = append(x.Volumes, v.Name)

@@ -107,6 +107,7 @@ var routeRoles = map[string]string{
 	"GET /api/v1/external-secrets":                                    "operator deployer",
 	"GET /api/v1/workloads":                                           "operator deployer",
 	"GET /api/v1/services":                                            "operator deployer",
+	"GET /api/v1/autoscalers":                                         "operator deployer",
 	"GET /api/v1/ingresses":                                           "operator deployer",
 	"GET /api/v1/volumes":                                             "operator deployer",
 	"GET /api/v1/cronjobs":                                            "operator deployer",

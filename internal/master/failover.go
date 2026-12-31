@@ -311,8 +311,7 @@ func (m *Master) convergeUsers(name, caller string) error {
 		if !uses {
 			continue
 		}
-		b := rec.Bundle
-		if _, err := m.ApplyBox(&b, "", caller); errors.Is(err, operation.ErrTargetBusy) {
+		if _, err := m.reapplyBox(rec, caller); errors.Is(err, operation.ErrTargetBusy) {
 			m.notify(rec.Name)
 		} else if err != nil {
 			errs = append(errs, fmt.Errorf("box %s: %w", rec.Name, err))

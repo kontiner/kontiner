@@ -262,7 +262,7 @@ func TestAgainstAPI(t *testing.T) {
 	if wl.Image != "registry.lab.example/web:1.0" || wl.Replicas != 2 || ready != 2 {
 		t.Errorf("workload = %+v", wl)
 	}
-	if wl.PIDs != 0 || wl.ScalingMode != sdk.ScalingHorizontal {
+	if wl.PIDs != 0 || wl.ScalingMode != sdk.ScalingManual {
 		t.Errorf("pids %d, scaling %q", wl.PIDs, wl.ScalingMode)
 	}
 	if wl.Requests != (sdk.Resources{CPUMillis: 100, MemBytes: 64 << 20}) || wl.Limits != (sdk.Resources{MemBytes: 128 << 20}) {

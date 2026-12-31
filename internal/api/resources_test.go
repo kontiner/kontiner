@@ -28,12 +28,13 @@ func TestResourceListsScoped(t *testing.T) {
 		return code, len(items)
 	}
 	for path, want := range map[string][2]int{ // operator, deployer limited to web
-		"/api/v1/workloads":  {2, 1},
-		"/api/v1/instances":  {4, 2},
-		"/api/v1/operations": {2, 1},
-		"/api/v1/services":   {0, 0},
-		"/api/v1/ingresses":  {0, 0},
-		"/api/v1/volumes":    {0, 0},
+		"/api/v1/workloads":   {2, 1},
+		"/api/v1/instances":   {4, 2},
+		"/api/v1/operations":  {2, 1},
+		"/api/v1/services":    {0, 0},
+		"/api/v1/ingresses":   {0, 0},
+		"/api/v1/autoscalers": {0, 0},
+		"/api/v1/volumes":     {0, 0},
 	} {
 		if code, n := count(op, path); code != 200 || n != want[0] {
 			t.Errorf("operator %s: %d, %d items, want %d", path, code, n, want[0])

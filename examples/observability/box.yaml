@@ -24,7 +24,6 @@ spec:
   volumes:
     - { name: prometheus-data, mountPath: /prometheus }
   readiness: { path: /-/ready, port: 9090 }
-  scaling: { mode: manual }
 ---
 apiVersion: kontiner.io/v1alpha1
 kind: Workload
@@ -41,7 +40,6 @@ spec:
   secrets:
     - { ref: kv/observability/grafana, mountPath: /run/secrets/grafana }
   readiness: { path: /api/health, port: 3000 }
-  scaling: { mode: manual }
 ---
 apiVersion: kontiner.io/v1alpha1
 kind: Service

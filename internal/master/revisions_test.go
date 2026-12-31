@@ -26,7 +26,7 @@ func TestBoxRevisions(t *testing.T) {
 	l.behave["job"], l.behave["bad"] = "done", "fail"
 	doc := func(cron, image, env string) string {
 		d := cronDoc(cron, "job", "", true)
-		return strings.Replace(strings.Replace(d, "/web:1\n", "/web:"+image+"\n", 1), "  replicas: 1\n", "  replicas: 1\n"+env, 1)
+		return strings.Replace(strings.Replace(d, "/web:1\n", "/web:"+image+"\n", 1), "  replicas: 1\n", "  replicas: 1\n  scaling: {maxReplicas: 2}\n"+env, 1)
 	}
 	run := func(op operation.Operation) { l.t.Helper(); l.until(op.ID, nil) }
 	const hidden = "hunter2-value"

@@ -130,7 +130,7 @@ func TestApplyRecoversFromPartialWrites(t *testing.T) {
 	// Crash right after the operation was created: a retry with the same key
 	// finishes the recording.
 	b := bundle(t, "registry.lab.example/web:3")
-	sum, _, _ := digest(b)
+	sum, _, _ := digest(b.WithoutDefaultScaling())
 	half, _ := m.Operations.CreateRequest(operation.Request{Type: OpApplyBox, Target: boxTarget("web"), IdempotencyKey: "k", Fingerprint: sum, Caller: "c"})
 	done, err := m.ApplyBox(b, "k", "c")
 	if err != nil || done.Operation.ID != half.ID || done.Box.Revision != 3 || done.Operation.Ref != "web@3" {

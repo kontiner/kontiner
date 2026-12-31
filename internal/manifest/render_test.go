@@ -114,8 +114,9 @@ func TestRender(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		want, _ := json.Marshal(b)
-		got, _ := json.Marshal(parse(t, string(out)))
+		// Mode manual is what an apply takes a missing scaling key for.
+		want, _ := json.Marshal(b.WithoutDefaultScaling())
+		got, _ := json.Marshal(parse(t, string(out)).WithoutDefaultScaling())
 		if string(want) != string(got) {
 			t.Errorf("%s:\n%s\n%s", name, want, got)
 		}

@@ -27,6 +27,10 @@ type BoxRecord struct {
 	// applied (not of a patch): a horizontally scaled workload keeps its
 	// scaled count while this stays the same.
 	DeclaredReplicas map[string]int `json:"declaredReplicas,omitempty"`
+	// HeldReplicas is, per workload that was scaled and is not any more, the
+	// count that it was left with. An apply keeps it while the declared count
+	// stays the same.
+	HeldReplicas map[string]int `json:"heldReplicas,omitempty"`
 	// Operation, Action, and RolledBackTo say which operation recorded this
 	// revision and how it was made (BoxRevisions). Revisions of an older
 	// master do not have them.
@@ -99,12 +103,21 @@ type ApplyResult struct {
 // horizontal there: the autoscaler owns that count, so applying the
 // manifest again does not undo its last decision.
 func (m *Master) ApplyBox(b *manifest.Bundle, idempotencyKey, caller string) (ApplyResult, error) {
-	return m.applyBox(b, idempotencyKey, caller, true, origin{action: ActionApply})
+	return m.applyBox(b.WithoutDefaultScaling(), idempotencyKey, caller, true, origin{action: ActionApply})
+}
+
+// reapplyBox applies the recorded bundle of a Box again, to have its instances
+// placed anew. Unlike ApplyBox it is not the owner's apply: the replicas that
+// were asked for stay as they are, and a workload that scales by default goes on.
+func (m *Master) reapplyBox(rec BoxRecord, caller string) (ApplyResult, error) {
+	b := rec.Bundle
+	return m.applyBox(&b, "", caller, false, origin{action: ActionApply})
 }
 
 // ApplyBoxAt is ApplyBox if the Box is still at revision (0: if there is no
 // such Box yet), as PreviewApply showed it; else it is ErrStaleRevision.
 func (m *Master) ApplyBoxAt(b *manifest.Bundle, revision int64, idempotencyKey, caller string) (ApplyResult, error) {
+	b = b.WithoutDefaultScaling()
 	rec, _, err := m.getBox(b.Box)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return ApplyResult{}, err
@@ -129,7 +142,7 @@ type ApplyPreview struct {
 // PreviewApply returns what ApplyBox(b) would change, without recording
 // anything. ApplyBoxAt with its Revision then makes just these changes.
 func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
-	b, err := m.resolveRefs(b, nil)
+	b, err := m.resolveRefs(b.WithoutDefaultScaling(), nil)
 	if err != nil {
 		return ApplyPreview{}, err
 	}
@@ -153,6 +166,7 @@ func (m *Master) PreviewApply(b *manifest.Bundle) (ApplyPreview, error) {
 type nextState struct {
 	bundle   *manifest.Bundle
 	declared map[string]int
+	held     map[string]int
 	sizes    map[string]int64         // of volumes, that change
 	standbys map[string]standbyChoice // of volumes, that change
 	digest   string
@@ -162,12 +176,10 @@ type nextState struct {
 // nextState refuses, with checkLimits, a bundle over the limits of the Box.
 // strict is as for CheckBoxLimits.
 func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkLimits, strict bool) (nextState, error) {
-	n := nextState{declared: rec.DeclaredReplicas}
+	n := nextState{declared: rec.DeclaredReplicas, held: rec.HeldReplicas}
 	if keepScaled {
 		n.declared = declaredReplicas(b.WithoutAgents())
-		if kept := keepScaledReplicas(rec, b); kept != nil {
-			b = kept
-		}
+		b, n.held = keepScaledReplicas(rec, b)
 		if kept := keepRestarts(rec, b); kept != nil {
 			b = kept
 		}
@@ -204,7 +216,7 @@ func (m *Master) nextState(rec BoxRecord, b *manifest.Bundle, keepScaled, checkL
 	}
 	// A new declared count is recorded too, so the next apply compares
 	// with it.
-	n.changed = rec.Digest != n.digest || !maps.Equal(rec.DeclaredReplicas, n.declared)
+	n.changed = rec.Digest != n.digest || !maps.Equal(rec.DeclaredReplicas, n.declared) || !maps.Equal(rec.HeldReplicas, n.held)
 	return n, nil
 }
 
@@ -293,6 +305,7 @@ func (m *Master) recordApply(op operation.Operation, b *manifest.Bundle, keepSca
 		old := rec.Bundle
 		rec.Revision = max(rec.Revision, top) + 1
 		rec.Digest, rec.Bundle, rec.UpdatedAt, rec.DeclaredReplicas = next.digest, *b, time.Now().UTC(), next.declared
+		rec.HeldReplicas = next.held
 		rec.Operation, rec.Action, rec.RolledBackTo = op.ID, from.action, from.from
 		if err := m.recordRevision(rec, rev); err != nil {
 			return ApplyResult{}, err

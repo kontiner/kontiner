@@ -81,6 +81,21 @@ type Ingress struct {
 	Backends int    `json:"backends"` // ready instances behind it
 }
 
+// Autoscaler changes the replicas of a workload by its CPU use.
+type Autoscaler struct {
+	Box         string `json:"box"`
+	Name        string `json:"name"`
+	Workload    string `json:"workload"`
+	MinReplicas int    `json:"minReplicas"`
+	MaxReplicas int    `json:"maxReplicas"`
+	// TargetCPUUtilization is the CPU use to keep, as a fraction of the CPU
+	// request.
+	TargetCPUUtilization float64 `json:"targetCPUUtilization"`
+	Replicas             int     `json:"replicas"` // that the workload is to have now
+	// CPUUtilization is what was last measured; nil when it is not known.
+	CPUUtilization *float64 `json:"cpuUtilization,omitempty"`
+}
+
 // Statuses of a Volume.
 const (
 	VolumeReady    = "Ready"
@@ -157,6 +172,12 @@ func (c *Client) ListServices(ctx context.Context) ([]Service, error) {
 // ListIngresses returns the Ingresses of the Boxes the identity may use.
 func (c *Client) ListIngresses(ctx context.Context) ([]Ingress, error) {
 	return listOf[Ingress](ctx, c, "ingresses")
+}
+
+// ListAutoscalers returns the Autoscalers of the Boxes the identity may use.
+// It is ErrNotFound when the master is too old to have them.
+func (c *Client) ListAutoscalers(ctx context.Context) ([]Autoscaler, error) {
+	return listOf[Autoscaler](ctx, c, "autoscalers")
 }
 
 // ListVolumes returns the volumes. A deployer identity sees only those

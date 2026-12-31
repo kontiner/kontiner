@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -77,6 +78,11 @@ var kinds = []kind{
 		{"BOX", field("box")}, {"NAME", field("name")}, {"HOST", field("host")}, {"PATH", field("path")},
 		{"SERVICE", field("service")}, {"TLS", field("tlsRef")}, {"BACKENDS", field("backends")},
 	}},
+	{name: "autoscalers", aliases: []string{"autoscaler", "as", "hpa"}, title: "Autoscaler", bundle: "autoscalers", path: "/api/v1/autoscalers", columns: []column{
+		{"BOX", field("box")}, {"NAME", field("name")}, {"WORKLOAD", field("workload")},
+		{"MIN", field("minReplicas")}, {"MAX", field("maxReplicas")}, {"REPLICAS", field("replicas")},
+		{"CPU", percent("cpuUtilization")}, {"TARGET", percent("targetCPUUtilization")},
+	}},
 	{name: "volumes", aliases: []string{"volume", "vol"}, title: "Volume", path: "/api/v1/volumes", columns: []column{
 		{"NAME", field("name")}, {"STATUS", func(m map[string]any) string {
 			if m["status"] == "Creating" {
@@ -128,6 +134,21 @@ var kinds = []kind{
 	}},
 }
 
+// percent shows a fraction, and "-" when there is none.
+func percent(name string) func(map[string]any) string {
+	return func(m map[string]any) string {
+		f, ok := m[name].(float64)
+		if n, isNumber := m[name].(json.Number); isNumber {
+			f, _ = n.Float64()
+			ok = true
+		}
+		if !ok {
+			return "-"
+		}
+		return fmt.Sprintf("%.0f%%", f*100)
+	}
+}
+
 // resolveKind maps any accepted spelling (case-insensitive) to its kind.
 func resolveKind(s string) (kind, bool) {
 	s = strings.ToLower(s)
@@ -158,7 +179,7 @@ func kindHelp() string {
 	return "Usage: kt get KIND [NAME] [--box NAME] [--workload NAME] [-o text|json|yaml]\n" +
 		"  NAME: only that item (an ID for instances and operations); kt describe KIND NAME shows more\n" +
 		"       kt get objects PLUGIN-KIND [--box NAME]   (or kt get PLUGIN-KIND: objects of a kind a plugin registered)\n" +
-		"  --box/-b: workloads, instances, services, ingresses, volumes, cronjobs, external-secrets, secrets, configs of one Box\n" +
+		"  --box/-b: workloads, instances, services, ingresses, autoscalers, volumes, cronjobs, external-secrets, secrets, configs of one Box\n" +
 		"  --workload/-w: instances and services of one Workload\nKinds (and accepted short names):\n" + strings.Join(parts, "\n")
 }
 

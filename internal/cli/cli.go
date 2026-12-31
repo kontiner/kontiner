@@ -57,7 +57,7 @@ Usage:
   kt run IMAGE BOX      Run an image as a new Box, without a manifest (--port, -e, --print)
   kt apply -f FILE      Apply a Box manifest (--dry-run, --wait, --output json)
   kt operation wait ID  Follow an operation (also: get, abort)
-  kt get KIND [NAME]    List nodes, boxes, workloads, services, ingresses, volumes,
+  kt get KIND [NAME]    List nodes, boxes, workloads, services, ingresses, autoscalers, volumes,
                         cronjobs, instances, operations, secrets, configs, or external-secrets
                         (short names: no, bx, wl, svc, ing, vol, cj, inst, op, es)
   kt describe KIND NAME Show one object: its spec, status, and instances

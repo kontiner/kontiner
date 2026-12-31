@@ -111,7 +111,7 @@ kt run redis:7-alpine cache --user redis --print > cache.yaml   # start a manife
 - **`--port`** is the port the application listens on, 1024 or above. It opens a NodePort on every worker, chosen by the master or set with `--node-port`. Without `--port`, the Box has no Service.
 - **`-e NAME=VALUE`** sets an environment variable. It is stored with the Box, so use a [Secret](#secrets-as-environment-variables) for passwords.
 - **Arguments after `--`** replace the image's `CMD`.
-- **`--replicas`, `--cpu`, `--memory`, `--user`** set the replica count, resource requests (default 100m and 128Mi, without limits), and process user. The replica count is fixed, without autoscaling.
+- **`--replicas`, `--cpu`, `--memory`, `--user`** set the replica count, resource requests (default 100m and 128Mi, without limits), and process user. The replica count is fixed.
 - **New Boxes only.** If the Box exists, the command changes nothing. Change it with `kt apply`.
 - Volumes, Ingresses, readiness checks, and Secrets need a manifest: save one with `--print` and edit it.
 
@@ -152,7 +152,6 @@ spec:
     timeout: 30s
   secrets:
     - { ref: kv/notes, mountPath: /run/secrets/notes }
-  scaling: { mode: verticalRecommend }
 ---
 apiVersion: kontiner.io/v1alpha1
 kind: Service
@@ -486,7 +485,7 @@ kt box limit shop --cpu none     # remove one
 ```
 
 - **It is not in the manifest.** An apply, a rollback, or a delete of the Box keeps the limit, and a deployer cannot change it. A Box can have one before its first apply. System Boxes can have one too.
-- **What counts:** the limits of each workload times its largest number of replicas, and one run of each CronJob, also for `concurrencyPolicy: Allow`. A workload without a limit counts with its request. One that scales by itself counts with `maxReplicas`, which is at least 2 unless `scaling.mode` is `manual`. The extra instances of a rollout do not count.
+- **What counts:** the limits of each workload times its largest number of replicas, and one run of each CronJob, also for `concurrencyPolicy: Allow`. A workload without a limit counts with its request. One with an [Autoscaler](observability.md#autoscaling-on-cpu) counts with `maxReplicas`. The extra instances of a rollout do not count.
 - **A change that goes over is refused,** and the message says what is needed and what is left. Repairs and moves always work.
 - **Setting a limit changes nothing that runs.** A limit below what the Box needs is refused.
 - **CPU limit by default.** In a Box with a CPU limit, a workload that sets none gets its request as its limit, once its manifest changes. Until then nothing slows it down, and `kt box limit` names it. Memory always has a limit: the request, unless `limits.memory` is set.

@@ -326,13 +326,12 @@ func renderAgent(d pluginDescriptor, dir, box, apiURL string, inputs map[string]
 	if err != nil {
 		return nil, nil, fmt.Errorf("boxAgent manifest (one Workload named agent): %w", err)
 	}
-	if len(b.Workloads) != 1 || len(b.Services)+len(b.Ingresses)+len(b.CronJobs)+len(b.ExternalSecrets)+len(b.Objects) != 0 {
+	if len(b.Workloads) != 1 || len(b.Services)+len(b.Ingresses)+len(b.CronJobs)+len(b.ExternalSecrets)+len(b.Autoscalers)+len(b.Objects) != 0 {
 		return nil, nil, errors.New("boxAgent manifest must be exactly one Workload document named agent")
 	}
 	s := b.Workloads[0].Spec
-	sc, scales := s.Autoscale()
-	if s.Image != d.Image || s.Replicas != 1 || scales || sc.Mode == "verticalRecommend" || len(s.Volumes)+len(s.Secrets)+len(s.SecretEnvFrom) != 0 {
-		return nil, nil, errors.New("boxAgent must run one replica of the declared image, with scaling: {mode: manual}, and no volumes or Secrets")
+	if s.Image != d.Image || s.Replicas != 1 || !s.Fixed() || len(s.Volumes)+len(s.Secrets)+len(s.SecretEnvFrom) != 0 {
+		return nil, nil, errors.New("boxAgent must run one replica of the declared image, without scaling, volumes, or Secrets")
 	}
 	return raw, &s, nil
 }
@@ -481,8 +480,8 @@ func checkPluginBundle(d pluginDescriptor, raw []byte, b *manifest.Bundle, box, 
 	} else if b.APIAccess.Scope != manifest.ScopeSecretsWrite || len(b.APIAccess.Boxes) != 1 || b.APIAccess.Boxes[0] != target {
 		return nil, nil, errors.New("plugin manifest must have access to the requested Box")
 	}
-	if sc, _ := b.Workloads[0].Spec.Autoscale(); sc.Mode == "horizontal" {
-		return nil, nil, errors.New("a plugin runs one instance: set scaling: {mode: manual} in its workload")
+	if len(b.Autoscalers) != 0 || !b.Workloads[0].Spec.Fixed() {
+		return nil, nil, errors.New("a plugin runs one instance: its workload cannot be scaled")
 	}
 	return raw, b, nil
 }

@@ -1,6 +1,6 @@
 # internal/vertical
 
-Recommends CPU and memory (`verticalRecommend` mode) from high-percentile CPU, memory peak, throttling and OOM kills, and plans the resize once an operator approves it. Nothing is applied automatically.
+Recommends CPU and memory from high-percentile CPU, memory peak, throttling and OOM kills, and plans the resize once an operator approves it. Nothing is applied automatically. Nothing feeds it measurements yet, so it is not in use.
 
 ## Key files
 

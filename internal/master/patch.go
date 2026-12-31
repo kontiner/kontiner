@@ -109,6 +109,9 @@ func (m *Master) patchWorkload(box, workload string, patch []byte, ifRevision in
 	if err := dec.Decode(&spec); err != nil {
 		return ApplyResult{}, fmt.Errorf("%w: %v", ErrInvalidPatch, err)
 	}
+	if _, ok := b.Autoscaler(workload); !ok && spec.Scaling == (manifest.Scaling{}) && b.Workloads[i].Spec.Scaling != spec.Scaling {
+		spec.Scaling.Mode = "manual" // the patch removed the key
+	}
 	b.Workloads[i].Spec = spec
 	if err := manifest.Validate(&b); err != nil {
 		return ApplyResult{}, err

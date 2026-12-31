@@ -324,7 +324,7 @@ func TestGetKindsAndAliases(t *testing.T) {
 	// Every spelling of a kind gives the same table.
 	for _, spellings := range [][]string{
 		{"nodes", "node", "no", "NODE"}, {"boxes", "box", "bx"}, {"workloads", "workload", "wl"},
-		{"services", "service", "svc"}, {"ingresses", "ingress", "ing"}, {"volumes", "volume", "vol"},
+		{"services", "service", "svc"}, {"ingresses", "ingress", "ing"}, {"autoscalers", "autoscaler", "as", "hpa"}, {"volumes", "volume", "vol"},
 		{"instances", "instance", "inst", "ins"}, {"operations", "operation", "op", "ops"},
 		{"cronjobs", "cronjob", "cj", "cron"},
 	} {

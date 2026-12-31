@@ -59,6 +59,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, id Identity) {
 		forbiddenBox(w, id, b.Box)
 		return
 	}
+	b = b.WithoutDefaultScaling()
 	if a := b.APIAccess; a != nil && (id.Role != ca.RoleOperator || !master.PluginBox(b.Box) ||
 		a.Scope == manifest.ScopeSecretsWrite && master.SystemBox(a.Boxes[0])) {
 		writeErr(w, http.StatusForbidden, CodeForbidden, "only operators can grant API access, only to a plugin Box, and never to a system target")

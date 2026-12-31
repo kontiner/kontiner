@@ -762,7 +762,7 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 		}
 		members = append(members, mem)
 		workloadsDone = workloadsDone && done
-		idle[w.Name] = done && w.Spec.Global()
+		idle[w.Name] = done && (w.Spec.Global() || w.Spec.Replicas == 0)
 	}
 	for _, c := range rec.Bundle.CronJobs {
 		mem := deploy.Member{Kind: "CronJob", Name: c.Name, Phase: string(operation.Succeeded), Reason: "scheduled"}
@@ -776,6 +776,10 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 		}
 		members = append(members, mem)
 	}
+	for _, a := range rec.Bundle.Autoscalers {
+		members = append(members, deploy.Member{Kind: "Autoscaler", Name: a.Name, Phase: string(operation.Succeeded),
+			Reason: fmt.Sprintf("%d to %d replicas", a.Spec.MinReplicas, a.Spec.MaxReplicas)})
+	}
 	if failure, err := m.reserveNodePorts(rec); err != nil {
 		return nil, "", false, err
 	} else if failure != "" {
@@ -783,10 +787,12 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 	}
 	// Services are ready when they have a ready endpoint of this revision.
 	servicesDone := true
+	unserved := map[string]bool{} // Services of an idle workload
 	for _, s := range rec.Bundle.Services {
 		mem := m.serviceStatus(rec, s, all, nodes)
 		if idle[s.Spec.Workload] {
 			mem.Phase = string(operation.Succeeded) // maybe with no node for it now
+			unserved[s.Name] = strings.HasPrefix(mem.Reason, "0 ")
 		}
 		servicesDone = servicesDone && mem.Phase == string(operation.Succeeded)
 		members = append(members, mem)
@@ -794,6 +800,9 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 	ingressDone := true
 	for _, in := range rec.Bundle.Ingresses {
 		mem := m.ingressStatus(rec, in, st, servicesDone)
+		if unserved[in.Spec.Service] {
+			mem.Phase, mem.Reason = string(operation.Succeeded), "no instance to route to"
+		}
 		ingressDone = ingressDone && mem.Phase == string(operation.Succeeded)
 		members = append(members, mem)
 	}

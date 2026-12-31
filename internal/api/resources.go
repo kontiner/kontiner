@@ -41,6 +41,7 @@ func (s *Server) resourceRoutes(mux *router) {
 	mux.HandleFunc("GET /api/v1/workloads", s.requireID(list(s.M.ListWorkloads, func(x master.WorkloadSummary) string { return x.Box }), roles...))
 	mux.HandleFunc("GET /api/v1/services", s.requireID(list(s.M.ListServices, func(x master.ServiceSummary) string { return x.Box }), roles...))
 	mux.HandleFunc("GET /api/v1/ingresses", s.requireID(list(s.M.ListIngresses, func(x master.IngressSummary) string { return x.Box }), roles...))
+	mux.HandleFunc("GET /api/v1/autoscalers", s.requireID(list(s.M.ListAutoscalers, func(x master.AutoscalerSummary) string { return x.Box }), roles...))
 	mux.HandleFunc("GET /api/v1/volumes", s.requireID(list(s.M.ListVolumes, func(x master.VolumeSummary) string { return x.Box }), roles...))
 	mux.HandleFunc("POST /api/v1/volumes", s.requireID(s.createVolume, ca.RoleOperator))
 	mux.HandleFunc("GET /api/v1/cronjobs", s.requireID(list(func() ([]master.CronJobSummary, error) { return s.M.ListCronJobs(s.now()) },

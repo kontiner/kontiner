@@ -9,7 +9,8 @@ Kontiner manages Linux container workloads on a small cluster. Operators work th
 | Object | Purpose |
 | --- | --- |
 | **Box** | A named bundle that groups several objects (Volume, Workload, Service, Ingress) into one deploy unit. Applied, rolled back, and deleted together. |
-| **Workload** | An application definition: image, replica count, rollout strategy, volume references, and scaling configuration. |
+| **Workload** | An application definition: image, replica count, rollout strategy, and volume references. |
+| **Autoscaler** | Changes the replica count of a Workload between a minimum and a maximum, by its CPU use. |
 | **Revision** | A snapshot of the resolved deployment configuration (including the image digest and init profile). The basis for rollback. |
 | **Instance** | One run of a workload on one worker, with a unique ID, generation, rootfs, namespaces, cgroup, and endpoint. |
 | **Volume** | Persistent data (a Btrfs subvolume) with one owner and at most one writable attachment. |

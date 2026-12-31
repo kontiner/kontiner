@@ -101,10 +101,9 @@ func (m *Master) RegisterPlugin(def PluginDef, now time.Time) (PluginDef, error)
 }
 
 func checkAgent(plugin string, s manifest.WorkloadSpec) error {
-	sc, scales := s.Autoscale()
 	switch {
-	case s.Replicas != 1 || scales || sc.Mode == "verticalRecommend":
-		return fmt.Errorf("%w: the agent runs one replica with scaling mode manual", ErrInvalidKind)
+	case s.Replicas != 1 || !s.Fixed():
+		return fmt.Errorf("%w: the agent runs one replica and is not scaled", ErrInvalidKind)
 	case len(s.Volumes) > 0 || len(s.Secrets) > 0 || len(s.SecretEnvFrom) > 0:
 		return fmt.Errorf("%w: the agent cannot have volumes or Secrets yet", ErrInvalidKind)
 	}
@@ -212,6 +211,7 @@ func (m *Master) withAgents(b *manifest.Bundle) (*manifest.Bundle, error) {
 		}
 		name := AgentName(p.Name)
 		spec := *p.Agent
+		spec.Scaling.Mode = "manual"
 		spec.Env = slices.DeleteFunc(slices.Clone(spec.Env), func(e manifest.EnvVar) bool {
 			return e.Name == "KONTINER_BOX" || e.Name == "KONTINER_PLUGIN"
 		})

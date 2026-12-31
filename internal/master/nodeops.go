@@ -192,8 +192,7 @@ func (m *Master) reconvergeNode(name, caller string) ([]string, error) {
 			errs = append(errs, err)
 			continue
 		}
-		bundle := rec.Bundle
-		res, err := m.ApplyBox(&bundle, "", caller)
+		res, err := m.reapplyBox(rec, caller)
 		if errors.Is(err, operation.ErrTargetBusy) {
 			m.notify(b)
 			continue

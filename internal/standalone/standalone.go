@@ -137,6 +137,9 @@ func (c *Controller) desired() map[string]manifest.Named[manifest.WorkloadSpec] 
 				if len(b.Services) > 0 || len(b.Ingresses) > 0 {
 					c.logf("%s: Services and Ingresses need a master; ignored in standalone mode", filepath.Base(p))
 				}
+				if len(b.Autoscalers) > 0 {
+					c.logf("%s: Autoscalers need a master; ignored in standalone mode", filepath.Base(p))
+				}
 				c.logf("%s: loaded Box %s (%d workload(s))", filepath.Base(p), b.Box, len(b.Workloads))
 			}
 		}
