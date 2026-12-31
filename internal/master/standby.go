@@ -31,6 +31,7 @@ const (
 const (
 	StandbySend    = "send"
 	StandbyReceive = "receive"
+	StandbyPromote = "promote" // the volume was failed over to it: see failover.go
 )
 
 // StandbyTask is a volume that a worker sends or receives until it is no
@@ -40,13 +41,25 @@ type StandbyTask struct {
 	Role   string `json:"role"`
 	// EverySeconds is the time between the starts of two copies.
 	EverySeconds int `json:"everySeconds"`
+	// Generation is that of the volume to make (StandbyPromote).
+	Generation uint64 `json:"generation,omitempty"`
 }
 
 // standby is the node that a volume names, as the last apply said.
 type standby struct {
-	Node      string    `json:"node"`
+	Node      string    `json:"node,omitempty"` // empty: none any more
 	UpdatedBy string    `json:"updatedBy,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	Failover  *failover `json:"failover,omitempty"`
+}
+
+// target is the node that holds the copy of a volume on active. After a
+// failover to the node that the manifest names, that is the one it came from.
+func (s standby) target(active string) string {
+	if active != "" && active == s.Node && s.Failover != nil && s.Failover.From != active {
+		return s.Failover.From
+	}
+	return s.Node
 }
 
 // standbyCopy is the last copy that a standby node confirmed, and the error of
@@ -82,6 +95,35 @@ func listJSON[T any](kv store.KV, prefix string) (map[string]T, error) {
 	return out, nil
 }
 
+// updateJSON changes the record at key, which is new if there is none, with a
+// compare-and-swap; change returns false to leave it as it is.
+func updateJSON[T any](kv store.KV, key string, change func(*T) bool) error {
+	for {
+		var v T
+		rev := int64(0)
+		it, err := kv.Get(key)
+		switch {
+		case err == nil:
+			if err := json.Unmarshal(it.Value, &v); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			rev = it.Revision
+		case !errors.Is(err, store.ErrNotFound):
+			return err
+		}
+		if !change(&v) {
+			return nil
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		if _, err := kv.Put(key, raw, rev); !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+}
+
 func (m *Master) standbys() (map[string]standby, error) {
 	return listJSON[standby](m.KV, standbyPrefix)
 }
@@ -110,7 +152,9 @@ func (m *Master) checkStandbys(b *manifest.Bundle, strict bool) (map[string]stri
 		}
 		if n, ok := nodes[mb.Standby]; !ok {
 			problems = append(problems, fmt.Sprintf("volume %q: there is no node %q to be its standby", mb.Name, mb.Standby))
-		} else if n.HasVolume(mb.Name) {
+		} else if active, err := m.activeNode(mb.Name, nodes); err != nil {
+			return nil, err
+		} else if active == n.Name {
 			problems = append(problems, fmt.Sprintf("volume %q is on %s itself: its standby must be another node", mb.Name, mb.Standby))
 		}
 	}
@@ -122,14 +166,11 @@ func (m *Master) checkStandbys(b *manifest.Bundle, strict bool) (map[string]stri
 
 func (m *Master) setStandbys(set map[string]string, caller string, now time.Time) error {
 	for _, name := range slices.Sorted(maps.Keys(set)) {
-		if set[name] == "" {
-			if err := m.KV.Delete(standbyPrefix+name, -1); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
-			continue
-		}
-		raw, _ := json.Marshal(standby{Node: set[name], UpdatedBy: caller, UpdatedAt: now.UTC()})
-		if _, err := m.KV.Put(standbyPrefix+name, raw, -1); err != nil {
+		// What a failover left stays: the old instance is let go by it.
+		if err := m.updateStandby(name, func(s *standby) bool {
+			s.Node, s.UpdatedBy, s.UpdatedAt = set[name], caller, now.UTC()
+			return true
+		}); err != nil {
 			return err
 		}
 	}
@@ -212,7 +253,20 @@ func (m *Master) StandbyTasks(node string, now time.Time) ([]StandbyTask, error)
 		if err != nil {
 			return nil, err
 		}
-		to := recs[v].Node
+		o, _, err := volume.LoadOwnership(m.KV, v)
+		if err != nil {
+			return nil, err
+		}
+		if recs[v].promoting(o) {
+			if o.Owner == node {
+				out = append(out, StandbyTask{Volume: v, Role: StandbyPromote, Generation: o.Generation})
+			}
+			continue
+		}
+		to := recs[v].target(active)
+		if to == "" {
+			continue
+		}
 		if node != active && node != to || standbyBlocked(active, to, nodes, now) != "" {
 			continue
 		}
@@ -257,7 +311,7 @@ func (m *Master) StandbyDrop(node string, volumes []string, now time.Time) ([]st
 		if live, _ := nodes[active].Live(now, HeartbeatGrace); !live {
 			continue
 		}
-		to := recs[v].Node
+		to := recs[v].target(active)
 		switch {
 		case to == "" || to == active:
 			// There is no standby, or the volume itself was moved to it, and
@@ -291,40 +345,17 @@ func (m *Master) RecordStandby(name, node string, c volume.StandbyCopy, bytes in
 		}
 		used = nodes[active].VolumeUsage[name].UsedBytes
 	}
-	key := standbyCopyPrefix + name
-	for {
-		rec, rev := standbyCopy{}, int64(0)
-		it, err := m.KV.Get(key)
-		switch {
-		case err == nil:
-			if err := json.Unmarshal(it.Value, &rec); err != nil {
-				return err
-			}
-			rev = it.Revision
-		case !errors.Is(err, store.ErrNotFound):
-			return err
-		}
+	return updateJSON(m.KV, standbyCopyPrefix+name, func(rec *standbyCopy) bool {
 		if rec.Node != node {
-			rec = standbyCopy{Node: node}
+			*rec = standbyCopy{Node: node}
 		}
 		if failed == nil {
 			rec.Copy, rec.Bytes, rec.UsedBytes, rec.Error, rec.ErrorAt = c, bytes, used, "", time.Time{}
 		} else {
-			// It is shown on one line.
-			msg := strings.Join(strings.Fields(failed.Error()), " ")
-			if len(msg) > 300 {
-				msg = strings.ToValidUTF8(msg[:300], "") + "..."
-			}
-			rec.Error, rec.ErrorAt = msg, now.UTC()
+			rec.Error, rec.ErrorAt = oneLine(failed.Error()), now.UTC()
 		}
-		raw, err := json.Marshal(rec)
-		if err != nil {
-			return err
-		}
-		if _, err := m.KV.Put(key, raw, rev); !errors.Is(err, store.ErrConflict) {
-			return err
-		}
-	}
+		return true
+	})
 }
 
 // StandbyStatus is how the copy of a volume on its standby node is.
@@ -353,19 +384,28 @@ func (m *Master) standbyStatus(nodes map[string]cluster.Node, now time.Time) (ma
 	}
 	out := map[string]StandbyStatus{}
 	for v, rec := range recs {
-		st := StandbyStatus{Node: rec.Node}
-		if c := copies[v]; c.Node == rec.Node {
-			st.CopiedAt, st.UsedBytes, st.Reason = c.Copy.TakenAt, c.UsedBytes, c.Error
-		}
 		active, err := m.activeNode(v, nodes)
 		if err != nil {
 			return nil, err
 		}
-		if active == rec.Node { // what it has is older than the volume
+		st := StandbyStatus{Node: rec.target(active)}
+		if st.Node == "" {
+			continue
+		}
+		if c := copies[v]; c.Node == st.Node {
+			st.CopiedAt, st.UsedBytes, st.Reason = c.Copy.TakenAt, c.UsedBytes, c.Error
+		}
+		if active == st.Node { // what it has is older than the volume
 			st.CopiedAt, st.UsedBytes = time.Time{}, nil
 		}
-		if why := standbyBlocked(active, rec.Node, nodes, now); why != "" {
+		if why := standbyBlocked(active, st.Node, nodes, now); why != "" {
 			st.Reason = why
+		}
+		if f := rec.Failover; f != nil && f.Promoting {
+			st.Reason = "the volume is being made from the copy"
+			if f.Error != "" {
+				st.Reason += ", which failed: " + f.Error
+			}
 		}
 		st.Late = st.CopiedAt.IsZero() || now.Sub(st.CopiedAt) > StandbyLate
 		out[v] = st
@@ -401,6 +441,9 @@ func (m *Master) StandbyRole(node, name, role string, now time.Time) (string, er
 	if !slices.ContainsFunc(tasks, func(t StandbyTask) bool { return t.Volume == name && t.Role == role }) {
 		return "", nil
 	}
+	if role != StandbySend {
+		return node, nil
+	}
 	recs, err := m.standbys()
-	return recs[name].Node, err
+	return recs[name].target(node), err
 }

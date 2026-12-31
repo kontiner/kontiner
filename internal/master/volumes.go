@@ -100,9 +100,14 @@ func (m *Master) NodeVolumeRequests(node string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	recs, err := m.standbys()
+	if err != nil {
+		return nil, err
+	}
 	out := []string{}
 	for name, r := range reqs {
-		if r.Node == node {
+		// During a failover it is made from a copy, and must not be empty.
+		if f := recs[name].Failover; r.Node == node && (f == nil || !f.Promoting) {
 			out = append(out, name)
 		}
 	}
@@ -117,6 +122,10 @@ func (m *Master) NodeVolumeRequests(node string) ([]string, error) {
 // it is), or failure when no node could take the workload at all.
 func (m *Master) provisionVolumes(rec BoxRecord, req scheduler.Request, nodes []cluster.Node, now time.Time) (wait, failure string, err error) {
 	reqs, err := m.volumeRequests()
+	if err != nil {
+		return "", "", err
+	}
+	recs, err := m.standbys()
 	if err != nil {
 		return "", "", err
 	}
@@ -139,6 +148,8 @@ func (m *Master) provisionVolumes(rec BoxRecord, req scheduler.Request, nodes []
 	pinned := ""
 	for _, v := range req.RequiredVolumes {
 		switch r, requested := reqs[v]; {
+		case recs[v].Failover != nil && recs[v].Failover.Promoting:
+			pending = append(pending, fmt.Sprintf("%q from its standby copy on %s", v, req.VolumeOwners[v]))
 		case held(v):
 		case requested:
 			if slices.ContainsFunc(nodes, func(n cluster.Node) bool { return n.Name == r.Node && !belongs(req, n) }) {

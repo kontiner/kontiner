@@ -44,15 +44,14 @@ func covers(have []string, need []string) bool {
 	return true
 }
 
+// ValidStopMethod reports whether an operator can establish in this way that a
+// node's instances run no more.
+func ValidStopMethod(m string) bool { return m == "stop" || m == "power" || m == "storage" }
+
 // Satisfies reports whether the evidence proves every fenced instance stopped
 // and every fenced volume unmounted, with a known method.
 func (e StopEvidence) Satisfies(fi FenceInfo) bool {
-	switch e.Method {
-	case "stop", "power", "storage":
-	default:
-		return false
-	}
-	return covers(e.StoppedInstances, fi.Instances) && covers(e.UnmountedVolumes, fi.Volumes)
+	return ValidStopMethod(e.Method) && covers(e.StoppedInstances, fi.Instances) && covers(e.UnmountedVolumes, fi.Volumes)
 }
 
 // Resources is a CPU (millicores) and memory (bytes) amount.
@@ -143,6 +142,10 @@ const FeatureStorageLimits = "storage-limits"
 // FeatureStandby is reported by an agent that can copy its volumes to a
 // standby node, and hold such copies.
 const FeatureStandby = "standby"
+
+// FeatureStandbyFailover is reported by an agent that can make a volume from
+// the standby copy that it holds.
+const FeatureStandbyFailover = "standby-failover"
 
 // HasFeature reports whether the agent reported feature f.
 func (n Node) HasFeature(f string) bool {

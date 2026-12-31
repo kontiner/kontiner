@@ -406,6 +406,9 @@ func (m *Master) reconcileCluster(now time.Time) error {
 	if err := m.reconcileCronJobs(now); err != nil {
 		errs = append(errs, fmt.Errorf("cronjobs: %w", err))
 	}
+	if err := m.finishFailovers(now); err != nil {
+		errs = append(errs, fmt.Errorf("failover: %w", err))
+	}
 	if err := m.collect(); err != nil {
 		errs = append(errs, err)
 	}
@@ -499,7 +502,8 @@ func (m *Master) OpenBoxes() ([]string, error) {
 // With volumes (single writer): only when the worker confirmed Stopped or
 // Failed with the volumes unmounted at the node's current epoch, or when
 // fencing evidence accepted at unfence proves this instance stopped and its
-// volumes unmounted. A fenced flag or a vanished node alone is not proof.
+// volumes unmounted, or when an operator said so and its volumes were failed
+// over to another node. A fenced flag or a vanished node alone is not proof.
 func (m *Master) collect() error {
 	all, revs, err := m.assignments()
 	if err != nil {
@@ -510,8 +514,20 @@ func (m *Master) collect() error {
 		return err
 	}
 	silent := m.silentNodes(nodes)
+	recs, err := m.standbys()
+	if err != nil {
+		return err
+	}
 	for id, a := range all {
-		if !a.Stop || a.Keep {
+		if a.Keep {
+			continue
+		}
+		over, err := m.failedOver(a, recs)
+		if err != nil {
+			return err
+		}
+		// Nothing else stops an instance that has volumes, on a lost node.
+		if !a.Stop && (!over || a.Job != "") {
 			continue
 		}
 		n, known := nodes[a.Node]
@@ -520,7 +536,7 @@ func (m *Master) collect() error {
 		if len(a.Volumes) == 0 {
 			gone = !known || n.Fenced || lost(a, silent) || a.Status == nil || (s != nil && s.Phase.Terminal())
 		} else {
-			gone = (s != nil && s.Phase.Terminal() && s.VolumesUnmounted) ||
+			gone = over || (s != nil && s.Phase.Terminal() && s.VolumesUnmounted) ||
 				(known && n.StopProof != nil && n.StopProof.Epoch > a.PlacedEpoch && n.StopProof.Proves(id, a.Volumes))
 		}
 		if !gone {
