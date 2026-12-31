@@ -303,8 +303,9 @@ Decided on 31 December 2026:
 
 ### Recommendations for CPU and memory
 
-- [ ] **Measure.** The calculation, the resize plan, the metrics, and the dashboard are written (`internal/vertical`), but nothing feeds them, so no recommendation was ever shown. The workers have to report peak memory, throttling, and out-of-memory kills, and the master has to keep 7 days of it.
-- [ ] **Show it** in `kt describe` and the portal.
+- [x] **Measure.** The workers report the memory in use without cached files, and throttling. The master keeps a sample for each half hour, for 7 days ([how](docs/observability.md#recommendations-for-cpu-and-memory)).
+- [x] **Show it** in `kt describe workload`, the API, the SDK, and the metrics.
+- [ ] **Show it in the portal,** which has its own repository. It needs a release with this.
 
 ### To fix
 
