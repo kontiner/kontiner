@@ -180,6 +180,34 @@ func TestStabilizationIgnoresBriefDip(t *testing.T) {
 	}
 }
 
+// Without a whole window of recommendations nothing is scaled down: at first,
+// after a restart of the master (a new Autoscaler), and after a gap.
+func TestScaleDownNeedsHistory(t *testing.T) {
+	a := New()
+	idle := func(at time.Duration) Decision {
+		t.Helper()
+		return eval(t, a, spec(), Input{Now: t0.Add(at), Current: 4, RequestCores: 1, Replicas: replicas(4, 0)})
+	}
+	// Without samples there is nothing to count from.
+	eval(t, a, spec(), Input{Now: t0.Add(-10 * time.Minute), Current: 4, RequestCores: 1})
+	for _, at := range []time.Duration{0, 15 * time.Second, 4 * time.Minute, 5*time.Minute - time.Second} {
+		if d := idle(at); d.Desired != 4 || !strings.Contains(d.Reason, "history") {
+			t.Errorf("%s: %+v", at, d)
+		}
+	}
+	// Scaling up does not wait.
+	if d := eval(t, New(), spec(), Input{Now: t0, Current: 2, RequestCores: 1, Replicas: replicas(2, 0.9)}); d.Desired != 4 {
+		t.Errorf("scale-up: %+v", d)
+	}
+	if d := idle(20 * time.Minute); d.Desired != 4 {
+		t.Errorf("after a gap: %+v", d)
+	}
+	idle(22 * time.Minute)
+	if d := idle(25 * time.Minute); d.Desired != 1 {
+		t.Errorf("after a whole window: %+v", d)
+	}
+}
+
 func TestBoundsChangeAppliesImmediately(t *testing.T) {
 	s := spec()
 	s.MinReplicas = 3
