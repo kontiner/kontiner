@@ -152,6 +152,15 @@ func trusted(a Assignment, nodes map[string]cluster.Node) *InstanceStatus {
 	return s
 }
 
+// halted reports whether a stopped although it should run: its worker stopped
+// it when the node was fenced, and does not start the same instance again. It
+// waits until the node takes placements, because one with volumes can be
+// replaced nowhere else.
+func halted(a Assignment, nodes map[string]cluster.Node) bool {
+	s := trusted(a, nodes)
+	return s != nil && !a.retiring() && s.Phase == instance.PhaseStopped && nodes[a.Node].Schedulable()
+}
+
 func ready(a Assignment, nodes map[string]cluster.Node) bool {
 	s := trusted(a, nodes)
 	return s != nil && s.Ready && s.Phase == instance.PhaseReady
@@ -825,22 +834,21 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 	sort.Slice(cur, func(i, j int) bool { return cur[i].InstanceID < cur[j].InstanceID })
 	sort.Slice(old, func(i, j int) bool { return old[i].InstanceID < old[j].InstanceID })
 	readyCur, readyOld := 0, 0
-	if proven {
-		// A failed instance of a proven revision is an incident, not a bad
-		// revision: stop it so a replacement is placed below.
-		var live []Assignment
-		for _, a := range cur {
-			if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
-				stopping++
-				if err := m.stop(a, revs[a.InstanceID]); err != nil {
-					return mem, "", false, err
-				}
-				continue
+	// A failed instance of a proven revision is an incident, not a bad
+	// revision, and a halted one says nothing about its revision: stop it so
+	// a replacement is placed below.
+	var live []Assignment
+	for _, a := range cur {
+		if s := trusted(a, nodes); halted(a, nodes) || proven && s != nil && s.Phase == instance.PhaseFailed {
+			stopping++
+			if err := m.stop(a, revs[a.InstanceID]); err != nil {
+				return mem, "", false, err
 			}
-			live = append(live, a)
+			continue
 		}
-		cur = live
+		live = append(live, a)
 	}
+	cur = live
 	for _, a := range cur {
 		if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
 			reason := s.Reason
