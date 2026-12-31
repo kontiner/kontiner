@@ -279,10 +279,13 @@ type BoxMember struct {
 
 // Workload is one workload of a Box: its desired spec and its instances.
 type Workload struct {
-	Box      string
-	Name     string
-	Image    string
+	Box   string
+	Name  string
+	Image string
+	// Replicas is how many instances there should be. With Mode ModeGlobal
+	// it is the number of nodes that are to have one.
 	Replicas int
+	Mode     string // ModeGlobal, or "" for a number of replicas
 	Env      []EnvVar
 	Volumes  []string // volume names mounted
 	Configs  []string // names of the Configs used, as files or environment
@@ -303,6 +306,9 @@ type Workload struct {
 	// agent and refuses changes of it.
 	Plugin string
 }
+
+// ModeGlobal is the Workload.Mode of one instance on each node that fits.
+const ModeGlobal = "global"
 
 // The values of Workload.ScalingMode. Only horizontal changes the replicas,
 // by the CPU use relative to the CPU request.
@@ -350,6 +356,7 @@ type boxWire struct {
 			Spec struct {
 				Image     string   `json:"image"`
 				Replicas  int      `json:"replicas"`
+				Mode      string   `json:"mode"`
 				Env       []EnvVar `json:"env"`
 				Resources struct {
 					Requests resourceList `json:"requests"`
@@ -404,10 +411,10 @@ func (c *Client) GetBox(ctx context.Context, name string) (*Box, error) {
 		b.Instances[i].Box = b.Name
 	}
 	for _, wl := range w.Bundle.Workloads {
-		x := Workload{Box: b.Name, Name: wl.Name, Image: wl.Spec.Image, Replicas: wl.Spec.Replicas, Env: wl.Spec.Env,
+		x := Workload{Box: b.Name, Name: wl.Name, Image: wl.Spec.Image, Replicas: wl.Spec.Replicas, Mode: wl.Spec.Mode, Env: wl.Spec.Env,
 			Requests: wl.Spec.Resources.Requests.resources(), Limits: wl.Spec.Resources.Limits.resources(), PIDs: wl.Spec.Resources.Limits.PIDs}
 		if s := wl.Spec.Scaling; s != nil {
-			x.ScalingMode = s.mode(len(wl.Spec.Volumes) == 0 && wl.Spec.Resources.Requests.CPU != "" && wl.Spec.Replicas > 0)
+			x.ScalingMode = s.mode(wl.Spec.Mode != ModeGlobal && len(wl.Spec.Volumes) == 0 && wl.Spec.Resources.Requests.CPU != "" && wl.Spec.Replicas > 0)
 		}
 		for _, v := range wl.Spec.Volumes {
 			x.Volumes = append(x.Volumes, v.Name)
