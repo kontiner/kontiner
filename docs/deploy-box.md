@@ -36,6 +36,25 @@ spec:
 
 The use is as of the last Btrfs commit, up to about 30 seconds ago (`usage` in `GET /api/v1/volumes`). To see it without setting a size, run `sudo btrfs quota enable /var/lib/kontiner` on the worker. A limit that you set by hand with `btrfs qgroup limit` stays until the volume gets a size, but it does not move with the volume.
 
+### Keep a copy on another node
+
+A volume is on one node. Name a second one, and it gets a copy that follows the volume:
+
+```yaml
+spec:
+  members:
+    - { kind: Volume, name: notes-data, standby: worker-b }
+```
+
+- **Every 30 seconds** the worker takes a snapshot and sends what changed since the last one. The first copy is the whole volume. The application keeps running, and the copy is what a power cut would have left. Later copies start late if one takes longer than that.
+- **How old the copy is** stands in `kt get vol` and `kt describe box`, with the last error. `kt describe box` warns when there is no copy, or none of the last 5 minutes. For an alert, use the metric [`kontiner_volume_standby_late`](observability.md).
+- **The copy is not mounted, and nothing starts from it yet.** Failover is not built.
+- **It is no backup.** A deleted file is gone from the copy after 30 seconds. Set up [backups](backup.md) too.
+- **Its space** is that of the volume, on the standby node. The storage limit of the Box does not count it.
+- **The node is only the one you name.** Kontiner never picks another. A new volume is not placed on its standby node. If you move the volume there, copying stops until you name another node.
+- **Without `standby:`** in the next apply, copying stops and the copy is removed. After a change to another node, the old copy stays until the new one is complete.
+- **Both workers** need Btrfs and a Kontiner version with this feature. The data goes through the master, as with a move.
+
 ## Run an image without a manifest
 
 `kt run IMAGE BOX` creates a Box with one workload and waits until it is ready:

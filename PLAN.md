@@ -106,7 +106,7 @@ An idea, not decided: a separate project on top of Kontiner that builds and depl
 
 ## When a node is lost
 
-**Status: in progress.** Merged: traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Not built: the standby copy, failover, fencing without an operator, and DRBD.
+**Status: in progress.** Merged: traffic through an Ingress ([#97](https://github.com/savana-id/kontiner/pull/97)), and replacing workloads without volumes ([#98](https://github.com/savana-id/kontiner/pull/98)). Built, not merged: the standby copy. Not built: failover, fencing without an operator, and DRBD.
 
 Today the master stops sending traffic to a node after 30 seconds without a report. It then replaces workloads without volumes. One with volumes waits until an operator runs `kt node fence`, and also for proof that the old instance stopped. A volume is on one node only, so its data is gone with that node, apart from the last [backup](docs/backup.md).
 
@@ -133,7 +133,7 @@ Built, tested, and merged:
 
 A volume can name one standby node. It is optional: a volume without one behaves as it does today.
 
-- **Active and standby.** The active node writes. The standby only receives a Btrfs snapshot at an interval, for example every 30 seconds, and only what changed since the last one. Sending only the changes is built (`internal/volume/standby.go`), and not used yet: of a volume of 32 MB with 160 KB changed, it sent 165 KB. Both nodes keep the last snapshot that both have. Without one, the whole volume is sent.
+- **Active and standby.** The active node writes. The standby only receives a Btrfs snapshot at an interval, for example every 30 seconds, and only what changed since the last one. Built: the manifest names the node (`standby:` of a Volume member), and the workers copy through the master every 30 seconds. Of a volume of 32 MB with 160 KB changed, it sent 165 KB. Both nodes keep the last snapshot that both have. Without one, the whole volume is sent. Tried on two VMs: new data was on the standby node within 30 seconds, and after a move of the volume to its standby node both nodes removed their old copies.
 - **Any application.** The copy is what a power cut would leave. Databases with a journal recover from that by themselves.
 - **Writes since the last snapshot are lost** in a failover. `kt describe` and an alert show how old the copy is.
 - **Failover.** When the active node is lost, the master makes the standby active and starts the workload there. The old node discards its copy when it returns, and becomes the standby.
