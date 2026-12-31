@@ -330,7 +330,11 @@ func (n *Network) syncFirewallLocked(ctx context.Context) error {
 	f := Firewall{ClusterCIDR: n.plan.ClusterCIDR, Subnet: n.plan.Subnet, Boxes: boxes, Ingress: ingress, Shared: shared, Platform: n.plan.Platform, KernelPorts: n.portMode != NodePortProxy}
 	for _, peer := range n.plan.Peers {
 		f.Peers = append(f.Peers, peer.Address)
+		if peer.Entrance {
+			f.Entrances = append(f.Entrances, peer.Address)
+		}
 	}
+	f.EntranceHere = slices.ContainsFunc(n.plan.HostPorts, func(hp NodePort) bool { return hp.Port == EntrancePort })
 	if key := f.key(); key != n.fwKey {
 		if err := applyFirewall(ctx, n.runner, f); err != nil {
 			return err

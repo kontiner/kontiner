@@ -43,7 +43,7 @@ func TestLiveTenantEgress(t *testing.T) {
 	mustRunInNS(t, host, "ip", "link", "set", "out0", "netns", strconv.Itoa(outside))
 	mustRunInNS(t, host, "ip", "addr", "add", "203.0.113.1/24", "dev", "up0")
 	mustRunInNS(t, host, "ip", "link", "set", "up0", "up")
-	for _, ip := range []string{"203.0.113.10/24", "203.0.113.20/24"} {
+	for _, ip := range []string{"203.0.113.10/24", "203.0.113.20/24", "203.0.113.30/24", "203.0.113.31/24", "192.168.7.30/24"} {
 		mustRunInNS(t, outside, "ip", "addr", "add", ip, "dev", "out0")
 	}
 	mustRunInNS(t, outside, "ip", "link", "set", "out0", "up")
@@ -52,8 +52,14 @@ func TestLiveTenantEgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Apply(ctx, Plan{ClusterCIDR: "10.88.0.0/16", Subnet: "10.88.1.0/24", Platform: []string{"203.0.113.10", "203.0.113.8/30"},
-		Boxes: map[string][]string{"ktn-red--web": {"10.88.1.21"}, "plain": {"10.88.1.22"}}}); err != nil {
+	mustRunInNS(t, host, "ip", "route", "add", "192.168.7.0/24", "dev", "up0")
+	plan := Plan{ClusterCIDR: "10.88.0.0/16", Subnet: "10.88.1.0/24", Platform: []string{"203.0.113.10", "203.0.113.8/30"},
+		Boxes: map[string][]string{"ktn-red--web": {"10.88.1.21"}, "plain": {"10.88.1.22"}},
+		// Two workers with a public address and one with a private one; the
+		// HTTPS entrance runs on this worker and on two of them.
+		Peers: []Peer{{Node: "b", Address: "203.0.113.30", Subnet: "10.88.2.0/24", Entrance: true}, {Node: "c", Address: "203.0.113.31", Subnet: "10.88.3.0/24"},
+			{Node: "d", Address: "192.168.7.30", Subnet: "10.88.4.0/24", Entrance: true}}}
+	if err := n.Apply(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
 	plug := func(ip int) int {
@@ -71,6 +77,19 @@ func TestLiveTenantEgress(t *testing.T) {
 		startServer(t, outside, port, "outside")
 	}
 	startServer(t, host, 9100, "host")
+	startServer(t, host, 443, "host")
+	if tryConnect(red, "203.0.113.1", 443, 0, "") == nil {
+		t.Error("a tenant reaches port 443 of its worker, which has no entrance")
+	}
+	// The agent's own listener for the port would open on the host of this
+	// test, so only the firewall gets this part of the plan.
+	n.mu.Lock()
+	n.plan.HostPorts = []NodePort{{Port: EntrancePort}}
+	err = n.syncFirewallLocked(ctx)
+	n.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		what string
 		pid  int
@@ -83,6 +102,12 @@ func TestLiveTenantEgress(t *testing.T) {
 		{"tenant to others, 9433", red, "203.0.113.20", 9433, true},
 		{"tenant to others, 25", red, "203.0.113.20", 25, false},
 		{"tenant to its worker", red, "203.0.113.1", 9100, false},
+		{"tenant to the entrance on its worker", red, "203.0.113.1", 443, true},
+		{"tenant to the entrance on another worker", red, "203.0.113.30", 443, true},
+		{"tenant to another port there", red, "203.0.113.30", 9433, false},
+		{"tenant to an entrance with a private address", red, "192.168.7.30", 443, true},
+		{"tenant to another port there", red, "192.168.7.30", 9433, false},
+		{"tenant to a worker without entrance", red, "203.0.113.31", 443, false},
 		{"no tenant to the platform, 9433", plain, "203.0.113.10", 9433, true},
 		{"no tenant to its worker", plain, "203.0.113.1", 9100, true},
 	} {

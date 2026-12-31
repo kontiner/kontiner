@@ -221,15 +221,15 @@ func sharedServices(s snapshot, udp bool) []podnet.SharedService {
 }
 
 // ingressPlan adds the ingress controller's part of node's plan: its
-// HostPorts, on the workers that run it, and its way through the firewall
-// to the Ingress backends, on every worker.
+// HostPorts, on the workers that run it, which other workers these are, and
+// its way through the firewall to the Ingress backends, on every worker.
 func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 	i := slices.IndexFunc(s.boxes, func(r BoxRecord) bool { return r.Name == IngressBox })
 	if i < 0 {
 		return nil
 	}
 	rec := s.boxes[i]
-	here := false
+	running := map[string]bool{} // nodes that open the HostPorts
 	var sources []string
 	for _, a := range s.all {
 		if a.Box != IngressBox || a.Workload != IngressWorkload {
@@ -238,9 +238,18 @@ func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 		if ip := runningIP(a, s.nodes); ip != "" {
 			sources = append(sources, ip)
 		}
-		here = here || (a.Node == node && !a.Stop)
+		if !a.Stop {
+			running[a.Node] = true
+		}
 	}
-	if here {
+	if slices.ContainsFunc(rec.Bundle.Services, func(sv manifest.Named[manifest.ServiceSpec]) bool {
+		return sv.Spec.Type == manifest.ServiceTypeHostPort && sv.Spec.HostPort == podnet.EntrancePort
+	}) {
+		for i := range p.Peers {
+			p.Peers[i].Entrance = running[p.Peers[i].Node]
+		}
+	}
+	if running[node] {
 		// Only the instance of this node: with that one down, the port must
 		// not lead to another node, so that whoever checks it notices.
 		local := s

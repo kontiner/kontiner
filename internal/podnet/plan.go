@@ -128,7 +128,13 @@ type Peer struct {
 	Node    string `json:"node"`
 	Address string `json:"address"`
 	Subnet  string `json:"subnet"`
+	// Entrance is set if the ingress controller runs there with HTTPS on
+	// EntrancePort: tenants reach that port, for the hostnames it serves.
+	Entrance bool `json:"entrance,omitempty"`
 }
+
+// EntrancePort is where the ingress controller serves HTTPS to tenants.
+const EntrancePort = 443
 
 // NodePort is a Service opened on every worker's address (or, as a host
 // port, on one worker).
@@ -266,6 +272,9 @@ func Gateway(subnet netip.Prefix) netip.Addr { return subnet.Masked().Addr().Nex
 // firewall); names and NodePorts are applied without touching it.
 func (p Plan) hostKey() string {
 	peers := append([]Peer(nil), p.Peers...)
+	for i := range peers {
+		peers[i].Entrance = false // only the firewall needs it
+	}
 	sort.Slice(peers, func(i, j int) bool { return peers[i].Subnet < peers[j].Subnet })
 	return fmt.Sprintf("%s|%s|%v", p.ClusterCIDR, p.Subnet, peers)
 }

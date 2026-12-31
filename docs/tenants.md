@@ -48,7 +48,7 @@ The existing default namespace keeps its storage keys. Reserve names of the form
 
 ## What a tenant's instances reach
 
-Instances of a tenant reach their own Box, Services shared within the tenant, and the internet, except port 25. They do not reach workers, private networks or metadata addresses. They have no IPv6.
+Instances of a tenant reach their own Box, Services shared within the tenant, and the internet, except port 25. They do not reach workers, except for the HTTPS entrance, private networks or metadata addresses. They have no IPv6.
 
 Connections to the internet come from the address of the worker. If a firewall trusts the workers, name what it protects: with `--platform-addresses` on every master, tenants reach only port 443 there. The IPv4 addresses that the masters advertise are always included, but not those behind a DNS name.
 
@@ -56,7 +56,7 @@ Connections to the internet come from the address of the worker. If a firewall t
 KONTINER_MASTER_EXTRA_ARGS=--platform-addresses 203.0.113.20,198.51.100.0/28
 ```
 
-An application also cannot reach a public address of a worker, so it cannot call its own hostname if the ingress controller answers there.
+An application can call its own hostname, and every other hostname that the ingress controller serves: port 443 of the workers that run it is open to tenants. Port 80 is not, so use `https://` in the application. If the ingress controller has another port for HTTPS, workers stay closed to tenants. An Ingress that only your own network should reach needs its own login, since tenants reach it too.
 
 ## Manifest additions
 
