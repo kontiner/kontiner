@@ -360,7 +360,7 @@ Workers need this version for both.
 
 ### When a node is gone
 
-The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer.
+The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer. With most replicas on the lost node, some requests find none that works in those tries: with 3 of 4 there, 4% failed in a test, until the 30 seconds were over.
 
 After the same 30 seconds, the master replaces the instances without volumes on other nodes, as `kontiner:controller/repair`. No operator is needed, and the node is not fenced.
 

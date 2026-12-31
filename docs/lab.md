@@ -2,7 +2,7 @@
 
 This guide sets up a lab cluster with one master, one system worker on the
 master host, three Btrfs worker nodes, one ingress, and the observability Box.
-The same topology is used for the [failure tests](testing.md).
+It is large enough for the [failure tests](testing.md).
 
 ## Topology
 

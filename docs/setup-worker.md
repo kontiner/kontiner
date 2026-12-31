@@ -254,6 +254,18 @@ kt describe node worker-a
 
 The node must show `Ready`: it reported within the last 30 seconds and is not fenced, cordoned, drained, or under disk pressure. A node that has never reported or has stopped reporting shows `NotReady` and gets no new instances.
 
+## When the disk fills up
+
+A worker is under disk pressure when less than 5 GiB, or 5% if that is more, is free in its data directory. On a disk smaller than 50 GiB the limit is 10%. `kt get nodes` then shows `diskPressure`. It ends when a tenth more than the limit is free.
+
+Meanwhile:
+
+- The node gets no new instances, except those whose volumes are on it: they can run nowhere else.
+- Every minute the worker removes the images that no instance uses, and the logs of instances that are gone for an hour. An image that you [imported](#a-private-registry-on-the-worker) stays, because nothing could bring it back. So does an image that was pulled by a version before this one.
+- Volumes and running instances are left alone. If they fill the disk, free space yourself or [resize the image](#resize-the-btrfs-image).
+
+The worker sees only its own filesystem. When that is an image file on a host disk, watch the space on the host too.
+
 ## Resize the Btrfs image
 
 The image the installer creates (`/var/lib/kontiner.img`, or
@@ -311,6 +323,6 @@ Every command uses an operator identity.
 | `kt node fence worker-a` | Isolate a node suspected of failing: the fence epoch goes up so the node's reports and requests are rejected, and the agent stops every instance as soon as it reconnects. The instances and volumes the node holds are recorded. Stateless replicas are replaced on other nodes at once; volume-backed instances are **not**, because a partitioned node may still be writing. |
 | `kt node unfence worker-a --method stop\|power\|storage --all` | Lift the fence with proof that every recorded instance has stopped and every volume is unmounted (`stop`: stopped by the agent/operator, `power`: the host was powered off, `storage`: the storage was detached). `--all` states that the proof covers the whole list recorded at fence time; or name `--instances` and `--volumes`. Incomplete proof is rejected. The node stays cordoned; uncordon it once it is confirmed healthy. Accepted proof releases the volumes for replacement instances. |
 
-Fencing is not automatic: a missing heartbeat only stops new placements on that node (the node is no longer considered live) and, after 30 seconds, new traffic to its instances: NodePorts, Ingresses, and internal names use the workload's ready instances on other nodes until the node reports again. A workload with no ready instance elsewhere keeps its addresses. The instances without volumes are then replaced on other nodes, unless their workload says `whenNodeLost: wait` ([details](deploy-box.md#when-a-node-is-gone)). Those with volumes are not, because the node may still be running and writing: the operator decides to fence, then provides proof of stop before they are taken over. Every drain, fence, and unfence is logged in the master log with the caller's identity (`audit: ...`).
+Fencing is not automatic: a missing heartbeat only stops new placements on that node (the node is no longer considered live) and, after 30 seconds, new traffic to its instances: NodePorts, Ingresses, and internal names use the workload's ready instances on other nodes until the node reports again. A workload with no ready instance elsewhere keeps its addresses. The instances without volumes are then replaced on other nodes, unless their workload says `whenNodeLost: wait` ([details](deploy-box.md#when-a-node-is-gone)). Those with volumes are not, because the node may still be running and writing: the operator decides to fence, then provides proof of stop before they are taken over. After unfence and uncordon, a new instance of each starts on the node. Every drain, fence, and unfence is logged in the master log with the caller's identity (`audit: ...`).
 
 Upgrade workers one node at a time: cordon, drain, upgrade, then return the node to the pool once spare capacity is confirmed. See [rolling upgrades](upgrade.md).
