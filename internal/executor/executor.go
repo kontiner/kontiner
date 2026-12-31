@@ -128,7 +128,7 @@ type Executor struct {
 	cpu     *cgroupstat.Sampler
 	// mem holds each instance's memory use at its latest CPU sample.
 	memMu sync.Mutex
-	mem   map[string]uint64
+	mem   map[string]cgroupstat.Usage
 }
 
 type inst struct {
@@ -189,7 +189,7 @@ func New(cfg Config) *Executor {
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
-	return &Executor{cfg: cfg, inst: map[string]*inst{}, changed: make(chan struct{}, 1), cpu: cgroupstat.NewSampler(), mem: map[string]uint64{}}
+	return &Executor{cfg: cfg, inst: map[string]*inst{}, changed: make(chan struct{}, 1), cpu: cgroupstat.NewSampler(), mem: map[string]cgroupstat.Usage{}}
 }
 
 // CPUCores implements agent.CPUSource from the instance's cgroup.
@@ -200,7 +200,7 @@ func (e *Executor) CPUCores(id string) (float64, bool) {
 	u, err := e.cpu.Sample(id, filepath.Join(e.cfg.CgroupRoot, e.cfg.CgroupParent, id))
 	e.memMu.Lock()
 	if err == nil && u.HasMemoryStats {
-		e.mem[id] = u.MemoryCurrent
+		e.mem[id] = u
 	} else {
 		delete(e.mem, id)
 	}
@@ -213,8 +213,16 @@ func (e *Executor) CPUCores(id string) (float64, bool) {
 func (e *Executor) MemoryBytes(id string) (uint64, bool) {
 	e.memMu.Lock()
 	defer e.memMu.Unlock()
-	b, ok := e.mem[id]
-	return b, ok
+	u, ok := e.mem[id]
+	return u.MemoryCurrent, ok
+}
+
+// WorkingSet implements agent.WorkingSetSource, from the same sample.
+func (e *Executor) WorkingSet(id string) (bytes uint64, throttled float64, ok bool) {
+	e.memMu.Lock()
+	defer e.memMu.Unlock()
+	u, ok := e.mem[id]
+	return u.WorkingSet(), u.Throttled, ok
 }
 
 // Retain implements agent.CPUSource.

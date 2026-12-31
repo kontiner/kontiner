@@ -65,7 +65,7 @@ func TestScalingKeyWarnings(t *testing.T) {
 	if w := of(""); w != "" {
 		t.Errorf("no key: %q", w)
 	}
-	for mode, want := range map[string]string{"manual": "replicas is the count", "verticalRecommend": "does nothing"} {
+	for mode, want := range map[string]string{"manual": "replicas is the count", "verticalRecommend": "for every workload"} {
 		if w := of("  scaling: {mode: " + mode + "}\n"); !strings.Contains(w, want) {
 			t.Errorf("%s: %q", mode, w)
 		}

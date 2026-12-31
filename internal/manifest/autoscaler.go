@@ -140,7 +140,7 @@ func scalingWarnings(b *Bundle) []string {
 		case sc.Mode == "manual":
 			out = append(out, fmt.Sprintf("Workload %q: the scaling key goes away. Remove it: without an Autoscaler, replicas is the count", w.Name))
 		case sc.Mode == "verticalRecommend":
-			out = append(out, fmt.Sprintf("Workload %q: the scaling key goes away. Remove it: mode verticalRecommend does nothing", w.Name))
+			out = append(out, fmt.Sprintf("Workload %q: the scaling key goes away. Remove it: recommendations are for every workload now", w.Name))
 		default:
 			sc, _ = w.Spec.Autoscale()
 			a := autoscalerOf(w.Name, sc)

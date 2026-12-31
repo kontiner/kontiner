@@ -98,6 +98,7 @@ func (c *Controller) Run(ctx context.Context) {
 		c.report("cluster", err)
 		if now.Sub(lastScale) >= c.ScaleInterval {
 			c.report("autoscale", c.M.ScaleWorkloads(now))
+			c.report("usage", c.M.ObserveUsage(now))
 			lastScale = now
 		}
 		if now.Sub(lastAgents) >= c.AgentInterval {

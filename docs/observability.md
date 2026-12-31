@@ -277,46 +277,41 @@ The `scaling` key of a Workload still works, and `kt apply` warns about it. A la
 | --- | --- |
 | `scaling: {mode: horizontal, …}`, or only bounds | An Autoscaler. The warning of `kt apply` shows the one to add. |
 | `scaling: {mode: manual}` | Nothing: remove it. |
-| `scaling: {mode: verticalRecommend}` | Nothing: remove it. It does nothing. |
+| `scaling: {mode: verticalRecommend}` | Nothing: remove it. [Recommendations](#recommendations-for-cpu-and-memory) are for every workload. |
 
 Moving to an Autoscaler replaces no instances and keeps the current count.
 
 **Workloads without the key used to scale by default,** between 1 and 2 replicas. That ends. After an upgrade of the master they go on until the Box is next applied, and `kt describe box NAME` names them. The apply keeps the current count. To keep the scaling, add an Autoscaler.
 
-### Vertical recommendations and resize
+### Recommendations for CPU and memory
 
-**Not connected yet.** The calculation below is written and tested, but nothing
-feeds it measurements, so there are no recommendations and the metrics have no
-samples.
+Kontiner measures every workload, except the runs of CronJobs, and recommends requests and limits for it. Nothing is applied: change the manifest if you agree.
 
-Nothing would be applied automatically. Recommendations are computed from
-cgroup observations of every replica over a 7-day window (at least 24 hours of data and 60 samples,
-otherwise the status is `wait`):
+```sh
+kt describe workload web --box shop
+```
 
-- CPU request = the 90th percentile of CPU usage + 15% (not the average or a
-  momentary spike), rounded up to the next 10m, at least 10m.
-- Memory request = peak memory + 20%, rounded to MiB, at least 16Mi.
-- OOM kills at the memory limit: the observed peak is capped by the limit, so
-  the request is raised to ≥ 1.2× the old limit and the limit to 1.5× the old
-  limit.
-- Average throttled periods > 10%: the CPU limit is raised 1.5×.
-- The limit is never below the request. A request change ≤ 10% with no limit
-  change counts as `keep`.
+```
+Recommendation, from the last 7 days:
+  requests: {cpu: 120m, memory: 120Mi}
+  limits: {memory: 120Mi}
+  - cpu p90 0.100 cores + 15% headroom
+  - memory peak 100 MiB + 20% headroom
+```
 
-The master exposes `kontiner_vertical_cpu_cores` and
-`kontiner_vertical_memory_bytes` (`bound=request|limit`,
-`source=current|recommended`) as well as `kontiner_vertical_resize_recommended`,
-shown on the Scaling and HPA dashboard.
+It appears after a day of measurements. Every 30 minutes the master keeps what the busiest instance used:
 
-Operators accept a recommendation by applying a new revision. The resize plan
-is simulated against node allocations **before** any instance is stopped; if
-even one step lacks capacity, nothing runs:
+- **CPU request:** 90% of the half hours stayed below it, plus 15%. Short peaks do not count. At least 10m.
+- **Memory request:** the highest use, plus 20%. At least 16Mi. Cached files that the kernel can drop do not count.
+- **After an out-of-memory kill** the measured use is too low, because the limit capped it. So the request becomes at least 1.2 times the limit, and the limit 1.5 times.
+- **CPU limit:** 1.5 times higher when it stopped the instances in more than 10% of the time.
+- **Without a memory limit** the request is the cap, so a limit is recommended too.
+- **Close enough:** a difference of up to 10%, with the same limits, is not worth a change.
 
-- Stateless: a rolling replacement, one extra instance of the new size per
-  step, with the old instance stopped once its replacement is ready.
-- Single-writer: stop, then restart on the same node if it fits (preferred). If
-  it does not fit, or the node is cordoned/draining, move the volume to a node
-  that fits (including the volume's disk space) and start there.
+Kills and throttling under the old limits no longer count once you change them. A restart of the master loses at most the current half hour. The workers must be as new as the master: an older one does not report what this needs.
+
+The numbers are also in `GET /api/v1/workloads`, in `ListWorkloads` of the SDK, and as the metrics `kontiner_vertical_cpu_cores` and `kontiner_vertical_memory_bytes` (`bound=request|limit`, `source=current|recommended`), and `kontiner_vertical_resize_recommended`, on the scaling dashboard.
+
 [Prometheus metric format](https://prometheus.io/docs/instrumenting/exposition_formats/) · [HTTP service discovery](https://prometheus.io/docs/prometheus/latest/http_sd/)
 
 ### Boxes, workloads, and instances

@@ -85,6 +85,12 @@ type InstanceStatus struct {
 	// memory.current) when the worker sampled CPU; nil when unknown. It is
 	// exported as a metric only.
 	MemoryBytes *uint64 `json:"memoryBytes,omitempty"`
+	// WorkingSetBytes is MemoryBytes without cached files that the kernel can
+	// drop, and Throttled the part of the time, 0 to 1, that the CPU limit
+	// stopped the instance. The recommendations for CPU and memory use them.
+	// WorkingSetBytes is nil from an older worker.
+	WorkingSetBytes *uint64 `json:"workingSetBytes,omitempty"`
+	Throttled       float64 `json:"throttled,omitempty"`
 }
 
 // Rejected names a reported instance the master does not accept.

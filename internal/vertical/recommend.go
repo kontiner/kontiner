@@ -1,9 +1,8 @@
-// Package vertical recommends CPU and memory for workloads in mode
-// `verticalRecommend` and plans the resize once an operator approves the
-// recommendation as a new revision (DESIGN.md).
+// Package vertical recommends CPU and memory for workloads, and plans the resize
+// once an operator approves the recommendation as a new revision (DESIGN.md).
 //
 // Recommendations use sustained CPU usage (a high percentile, not the mean),
-// the memory peak, CPU throttling, and OOM kills. Nothing is applied
+// the highest memory use without cached files, CPU throttling, and OOM kills. Nothing is applied
 // automatically: a recommendation is only displayed until approved.
 package vertical
 
@@ -13,39 +12,19 @@ import (
 	"sort"
 	"time"
 
-	"github.com/savana-id/kontiner/internal/cgroupstat"
 	"github.com/savana-id/kontiner/internal/cluster"
 )
 
 const mib = 1 << 20
 
-// Observation is one usage interval of one instance.
+// Observation is one usage interval of one instance, or of the busiest one of a
+// workload.
 type Observation struct {
 	At             time.Time
 	CPUCores       float64 // average cores over the interval
-	MemoryBytes    uint64  // highest memory seen (peak when the kernel has it)
+	MemoryBytes    uint64  // highest memory seen, without cached files
 	ThrottledRatio float64 // throttled periods / periods over the interval
 	OOMKills       uint64  // OOM kills during the interval
-}
-
-// FromStats turns two consecutive cgroup readings into an Observation. ok is
-// false when there is no usable interval (see cgroupstat.CPUCores).
-func FromStats(prev, cur cgroupstat.Stat) (Observation, bool) {
-	cores, ok := cgroupstat.CPUCores(prev, cur)
-	if !ok {
-		return Observation{}, false
-	}
-	o := Observation{At: cur.At, CPUCores: cores, MemoryBytes: cur.MemoryCurrent}
-	if cur.HasMemoryPeak {
-		o.MemoryBytes = max(o.MemoryBytes, cur.MemoryPeak)
-	}
-	if cur.NrPeriods > prev.NrPeriods && cur.NrThrottled >= prev.NrThrottled {
-		o.ThrottledRatio = float64(cur.NrThrottled-prev.NrThrottled) / float64(cur.NrPeriods-prev.NrPeriods)
-	}
-	if cur.OOMKills > prev.OOMKills {
-		o.OOMKills = cur.OOMKills - prev.OOMKills
-	}
-	return o, true
 }
 
 // Policy tunes the recommender. Zero fields take the defaults.
@@ -157,6 +136,7 @@ func Recommend(p Policy, cur Resources, obs []Observation, now time.Time) Recomm
 		rec.Limits.CPUMillis = roundUp(int64(float64(cur.Limits.CPUMillis)*1.5), 10)
 		rec.Reasons = append(rec.Reasons, fmt.Sprintf("CPU throttled %.0f%% of periods: raise limit", throttled*100))
 	}
+	limitsChanged := rec.Limits != cur.Limits
 	// A limit is never below its request.
 	if rec.Limits.CPUMillis > 0 {
 		rec.Limits.CPUMillis = max(rec.Limits.CPUMillis, rec.Requests.CPUMillis)
@@ -165,11 +145,10 @@ func Recommend(p Policy, cur Resources, obs []Observation, now time.Time) Recomm
 		rec.Limits.MemBytes = max(rec.Limits.MemBytes, rec.Requests.MemBytes)
 	}
 
-	limitsChanged := rec.Limits != cur.Limits
 	if !limitsChanged &&
 		!differs(cur.Requests.CPUMillis, rec.Requests.CPUMillis, p.Hysteresis) &&
 		!differs(cur.Requests.MemBytes, rec.Requests.MemBytes, p.Hysteresis) {
-		rec.Requests = cur.Requests
+		rec.Resources = cur
 		rec.Reasons = append(rec.Reasons, "within hysteresis: keep current resources")
 		return rec
 	}

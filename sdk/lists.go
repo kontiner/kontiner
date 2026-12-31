@@ -42,6 +42,19 @@ type WorkloadSummary struct {
 	// is nil when none was reported, and when the master or the worker is too
 	// old to say.
 	LastOOM *OOMKill `json:"lastOOM,omitempty"`
+	// Recommendation is what each replica should request, by what it used in
+	// the last 7 days. It is nil until there is a day of measurements, and
+	// when the master or the worker is too old to say.
+	Recommendation *ResourceAdvice `json:"recommendation,omitempty"`
+}
+
+// ResourceAdvice is recommended CPU and memory per replica. Nothing applies it.
+type ResourceAdvice struct {
+	Requests Resources `json:"requests"`
+	Limits   Resources `json:"limits"` // 0 is no limit
+	// Resize is false when the current values are close enough to keep.
+	Resize  bool     `json:"resize"`
+	Reasons []string `json:"reasons,omitempty"` // for people
 }
 
 // OOMKill is an instance that was killed for running out of memory. Each kill

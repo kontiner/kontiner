@@ -29,6 +29,7 @@ func TestReadFullCgroup(t *testing.T) {
 		"memory.current": "52428800\n",
 		"memory.peak":    "73400320\n",
 		"memory.events":  "low 0\nhigh 0\nmax 2\noom 1\noom_kill 1\n",
+		"memory.stat":    "anon 1000\nfile 42428800\ninactive_file 42428800\nactive_file 0\n",
 	})
 	st, err := Read(dir, time.Unix(100, 0))
 	if err != nil {
@@ -36,6 +37,9 @@ func TestReadFullCgroup(t *testing.T) {
 	}
 	if st.CPUUsageUsec != 1500000 || st.NrPeriods != 40 || st.NrThrottled != 3 || st.ThrottledUsec != 120000 {
 		t.Errorf("cpu = %+v", st)
+	}
+	if st.WorkingSet() != 10000000 {
+		t.Errorf("working set %d", st.WorkingSet())
 	}
 	if !st.HasMemoryStats || st.MemoryCurrent != 52428800 || !st.HasMemoryPeak || st.MemoryPeak != 73400320 || st.OOMKills != 1 {
 		t.Errorf("memory = %+v", st)

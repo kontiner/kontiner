@@ -53,6 +53,8 @@ type Master struct {
 	// Vertical holds the latest vertical recommendations for display. Nil
 	// until the recommendation controller runs.
 	Vertical *vertical.Board
+
+	usageMeter usageMeter
 	// Version is the master's build version for the worker skew check.
 	// Bootstrap sets it to version.Version.
 	Version string
@@ -491,6 +493,7 @@ func BootstrapWith(dataDir string, o StoreOptions) (*Master, error) {
 		CACreated:  created,
 		Version:    version.Version,
 		Autoscaler: hpa.New(),
+		Vertical:   vertical.NewBoard(),
 	}, nil
 }
 

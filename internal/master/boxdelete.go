@@ -244,6 +244,9 @@ func (m *Master) reconcileDelete(op operation.Operation) error {
 	if err := m.forgetOOMs(d.Box); err != nil {
 		return err
 	}
+	if err := m.forgetUsage(usagePrefix(d.Box), nil); err != nil {
+		return err
+	}
 	if _, err := m.Operations.Transition(op.ID, []operation.Phase{operation.Running}, operation.Succeeded,
 		"box "+d.Box+" deleted; its volumes are kept"); err != nil {
 		return err
