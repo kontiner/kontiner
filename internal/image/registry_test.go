@@ -5,12 +5,14 @@ import (
 	"context"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -221,7 +223,7 @@ func TestRegistryAuth(t *testing.T) {
 	if _, err := puller.Ensure(t.Context(), pinned, amd64); err != nil {
 		t.Fatal(err)
 	}
-	scoped := WithoutNodeCredentials(t.Context())
+	scoped := ForTenantBox(t.Context(), "ktn-red--web")
 	if _, err := puller.Ensure(scoped, pinned, amd64); err == nil {
 		t.Fatal("tenant used node credentials on cache hit")
 	}
@@ -302,4 +304,58 @@ func TestRegistryNoHTTPDowngrade(t *testing.T) {
 	if n := reached.Load(); n != 0 {
 		t.Errorf("%d plain-HTTP requests reached the registry", n)
 	}
+}
+
+// A cached image starts without its registry: always for a Box without a
+// tenant, and for a tenant's Box once the registry has allowed it. A refusal
+// counts again after it.
+func TestCachedImageWhileRegistryIsDown(t *testing.T) {
+	var status atomic.Int64 // answered instead of the image, unless 0
+	r := newTestRegistry(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if code := int(status.Load()); code != 0 {
+				w.WriteHeader(code)
+				return
+			}
+			h.ServeHTTP(w, req)
+		})
+	})
+	img := r.image("linux", "amd64", layerTar(t, ent{name: "f", body: "x"}))
+	dig := r.push("app:1", img)
+	r.push("other:1", img)
+	pinned, other := r.ref("app@"+dig.String()), r.ref("other@"+dig.String())
+	up, down := r.client(), r.client()
+	down.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	}}
+	p := Puller{Resolver: up, Fetcher: up, Cache: NewCache(t.TempDir())}
+	red, blue := ForTenantBox(t.Context(), "ktn-red--web"), ForTenantBox(t.Context(), "ktn-blue--web")
+	check := func(what string, ctx context.Context, ref Reference, ok bool) {
+		t.Helper()
+		if _, err := p.Ensure(ctx, ref, amd64); (err == nil) != ok {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	check("first pull", red, pinned, true)
+	p.Resolver = down
+	check("down, allowed before", red, pinned, true)
+	check("down, no tenant", t.Context(), pinned, true)
+	check("down, another tenant", blue, pinned, false)
+	check("down, another Box of the tenant", ForTenantBox(t.Context(), "ktn-red--api"), pinned, false)
+	check("down, another repository", red, other, false)
+	p.Resolver = up
+	check("up, another tenant", blue, pinned, true)
+	p.Resolver = down
+	check("down, another tenant, allowed since", blue, pinned, true)
+
+	p.Resolver = up
+	status.Store(http.StatusServiceUnavailable)
+	check("it fails", red, pinned, true)
+	status.Store(http.StatusForbidden)
+	check("it refuses", red, pinned, false)
+	p.Resolver = down
+	check("down after a refusal", red, pinned, false)
+	ctx, cancel := context.WithCancel(blue)
+	cancel()
+	check("stopped", ctx, pinned, false)
 }

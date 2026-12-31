@@ -18,7 +18,7 @@ import (
 // registry-auth.json is the fallback for hosts none of them names.
 func (e *Executor) pullContext(ctx context.Context, in *inst) (context.Context, error) {
 	if tenant.Owner(in.a.Box) != tenant.Default {
-		ctx = image.WithoutNodeCredentials(ctx)
+		ctx = image.ForTenantBox(ctx, in.a.Box)
 	}
 	refs := in.a.Spec.ImagePullSecrets
 	if len(refs) == 0 {

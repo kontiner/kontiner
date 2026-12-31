@@ -63,7 +63,7 @@ func (r Registry) options(ctx context.Context) []remote.Option {
 	if c := CredentialsFrom(ctx); c != nil {
 		chain = append(chain, c)
 	}
-	if r.Keychain != nil && !tenantPull(ctx) {
+	if r.Keychain != nil && tenantBox(ctx) == "" {
 		chain = append(chain, r.Keychain)
 	}
 	kc := authn.NewMultiKeychain(chain...) // none: anonymous

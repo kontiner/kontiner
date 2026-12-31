@@ -173,6 +173,7 @@ func TestRootFSPrepareUncachedFails(t *testing.T) {
 
 func TestPinnedCacheRequiresRepositoryAccess(t *testing.T) {
 	dig := testDigest(t, 'b')
+	ctx := ForTenantBox(t.Context(), "ktn-red--web")
 	ref, err := ParseReference("registry.lab.example/team/app@" + dig.String())
 	if err != nil {
 		t.Fatal(err)
@@ -180,15 +181,15 @@ func TestPinnedCacheRequiresRepositoryAccess(t *testing.T) {
 	r := &fakeResolver{dig: dig}
 	f := &fakeFetcher{}
 	p := Puller{Resolver: r, Fetcher: f, Cache: NewCache(t.TempDir())}
-	if _, err := p.Ensure(t.Context(), ref, CurrentPlatform()); err != nil {
+	if _, err := p.Ensure(ctx, ref, CurrentPlatform()); err != nil {
 		t.Fatal(err)
 	}
 	r.fail = true
-	if _, err := p.Ensure(t.Context(), ref, CurrentPlatform()); err == nil {
+	if _, err := p.Ensure(ctx, ref, CurrentPlatform()); err == nil {
 		t.Fatal("cached pull without permission")
 	}
 	r.fail = false
-	if _, err := p.Ensure(t.Context(), ref, CurrentPlatform()); err != nil || f.calls != 1 || r.calls != 2 {
+	if _, err := p.Ensure(ctx, ref, CurrentPlatform()); err != nil || f.calls != 1 || r.calls != 2 {
 		t.Fatal(err, f.calls, r.calls)
 	}
 }

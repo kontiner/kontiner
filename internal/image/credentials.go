@@ -213,11 +213,16 @@ func CredentialsFrom(ctx context.Context) StaticKeychain {
 	return kc
 }
 
-type tenantPullKey struct{}
+type tenantBoxKey struct{}
 
-// WithoutNodeCredentials confines a tenant pull to the Box's own
-// credentials or anonymous access, including on a cache hit.
-func WithoutNodeCredentials(ctx context.Context) context.Context {
-	return context.WithValue(ctx, tenantPullKey{}, true)
+// ForTenantBox confines a pull to the credentials of box, which belongs to a
+// tenant, or to anonymous access, including on a cache hit.
+func ForTenantBox(ctx context.Context, box string) context.Context {
+	return context.WithValue(ctx, tenantBoxKey{}, box)
 }
-func tenantPull(ctx context.Context) bool { return ctx.Value(tenantPullKey{}) == true }
+
+// tenantBox is the Box of ForTenantBox, or "".
+func tenantBox(ctx context.Context) string {
+	box, _ := ctx.Value(tenantBoxKey{}).(string)
+	return box
+}
