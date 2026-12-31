@@ -40,9 +40,8 @@ func (b BtrfsSubvolumer) run(ctx context.Context, args []string) error {
 	if b.Run != nil {
 		return b.Run(ctx, b.binary(), args)
 	}
-	cmd := exec.CommandContext(ctx, b.binary(), args...)
-	cmd.Stdout = os.Stdout
-	return run(cmd) // stderr goes into the error
+	// What it did is on stdout: too much with a snapshot every 30 seconds.
+	return run(exec.CommandContext(ctx, b.binary(), args...)) // stderr goes into the error
 }
 
 // Create creates a Btrfs subvolume at path.

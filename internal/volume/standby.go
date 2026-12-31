@@ -86,6 +86,11 @@ func (s Store) StandbyCopies(name string) ([]StandbyCopy, error) {
 	return out, nil
 }
 
+// StandbyVolumes are the volumes that something of a standby copy is here of.
+func (s Store) StandbyVolumes() ([]string, error) {
+	return Store{root: filepath.Join(s.root, ".standby")}.Names()
+}
+
 // recordStandby makes a copy count, once its data is on disk.
 func (s Store) recordStandby(name string, c StandbyCopy) error {
 	raw, err := json.Marshal(c)

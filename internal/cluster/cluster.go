@@ -140,6 +140,10 @@ const FeatureVolumeMove = "volume-move"
 // volumes and of the files outside them (Btrfs).
 const FeatureStorageLimits = "storage-limits"
 
+// FeatureStandby is reported by an agent that can copy its volumes to a
+// standby node, and hold such copies.
+const FeatureStandby = "standby"
+
 // HasFeature reports whether the agent reported feature f.
 func (n Node) HasFeature(f string) bool {
 	for _, x := range n.Features {
