@@ -52,7 +52,17 @@ type header struct {
 type Member struct {
 	Kind string `yaml:"kind" json:"kind"`
 	Name string `yaml:"name" json:"name"`
+	// Size is the most that a Volume may hold, such as 10Gi, or SizeNone.
+	// Without one the volume keeps the size that it has, if any.
+	Size string `yaml:"size,omitempty" json:"size,omitempty"`
 }
+
+// SizeNone removes the size of a volume.
+const SizeNone = "none"
+
+// MinVolumeSize is the smallest size of a volume. Btrfs needs some room of its
+// own in each.
+const MinVolumeSize = 16 << 20
 
 // BoxSpec lists the Box's members.
 type BoxSpec struct {
@@ -83,6 +93,9 @@ type ResourceList struct {
 	CPU    string `yaml:"cpu,omitempty" json:"cpu,omitempty"`
 	Memory string `yaml:"memory,omitempty" json:"memory,omitempty"`
 	PIDs   int64  `yaml:"pids,omitempty" json:"pids,omitempty"`
+	// Storage, a limit only, is the most that an instance may write outside
+	// its volumes.
+	Storage string `yaml:"storage,omitempty" json:"storage,omitempty"`
 }
 
 // Resources are requests and limits.
@@ -834,6 +847,14 @@ func validate(b *Bundle, p *problems) {
 			p.add(where, "member %s listed twice", key)
 		}
 		members[key] = true
+		if m.Size != "" && m.Size != SizeNone {
+			if n, err := quantity.ParseMemoryBytes(m.Size); err != nil || n < MinVolumeSize {
+				p.add(where, "member %s: size %q must be a quantity of at least 16Mi, such as 10Gi, or none", key, m.Size)
+			}
+		}
+		if m.Size != "" && m.Kind != "Volume" {
+			p.add(where, "member %s: only a Volume has a size", key)
+		}
 		if m.Kind == "Volume" {
 			b.Volumes = append(b.Volumes, m.Name)
 		}
@@ -1098,6 +1119,14 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 	}
 	if s.Resources.Limits.PIDs < 0 {
 		p.add(at, "resources.limits.pids must not be negative")
+	}
+	if s.Resources.Requests.Storage != "" {
+		p.add(at, "resources.requests has no storage: set resources.limits.storage")
+	}
+	if v := s.Resources.Limits.Storage; v != "" {
+		if n, err := quantity.ParseMemoryBytes(v); err != nil || n < MinVolumeSize {
+			p.add(at, "resources.limits.storage %q must be a quantity of at least 16Mi, such as 1Gi", v)
+		}
 	}
 	mounts := map[string]bool{}
 	for _, v := range s.Volumes {

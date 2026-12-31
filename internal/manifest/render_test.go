@@ -133,7 +133,7 @@ func TestRenderLeavesOutWhatIsNotWritten(t *testing.T) {
 	b.Workloads[0].Spec.ConfigEnv = []EnvVar{{"FROM_CONFIG", "resolved-value"}}
 	b.Workloads[0].Spec.SecretVersions = map[string]string{"keys": "fingerprint"}
 	b.Workloads = append(b.Workloads, Named[WorkloadSpec]{"agent-x", b.Workloads[1].Spec})
-	b.Members = append(b.Members, Member{"Workload", "agent-x"})
+	b.Members = append(b.Members, Member{Kind: "Workload", Name: "agent-x"})
 	b.Agents = []AgentRef{{"x", "agent-x"}}
 	out, err := Render(b)
 	if err != nil {
