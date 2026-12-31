@@ -2,6 +2,7 @@ package master
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -24,28 +25,61 @@ const (
 	peerCertCheck    = time.Hour
 )
 
-// EtcdPeers makes this master's embedded etcd a member of a cluster.
+// EtcdPeers lets the embedded etcds of several masters form a cluster. See
+// store.PeerOptions.
 type EtcdPeers struct {
-	Name    string            // of this master
-	Listen  string            // host:port
-	Members map[string]string // name -> host:port, with this one
-	// Existing: join a cluster that runs, with the CA of its members in place
-	// already. Otherwise a missing CA is made.
-	Existing bool
+	Name    string // of this master
+	Address string // host:port at which the others reach its etcd
+	Join    map[string]string
 }
 
 func etcdPKIDir(dataDir string) string { return filepath.Join(pkiDir(dataDir), "etcd") }
 
+// peerCertPath is there once this etcd has had an address for others.
+func peerCertPath(dataDir string) string { return filepath.Join(etcdPKIDir(dataDir), "peer.pem") }
+
+// alone refuses to open an etcd without its peers that may have some: it would
+// wait for them for minutes.
+func alone(dataDir string) error {
+	if _, err := os.Stat(peerCertPath(dataDir)); err != nil {
+		return nil
+	}
+	return errors.New("this master is one of several, or can be: kt master serve needs its --etcd-name and --etcd-address, and other commands need it to run. " +
+		"If the others are gone for good, see kt master member reset")
+}
+
+// ResetMembers makes this stopped master the only one, with the state that it
+// has. The others must be gone for good, or stopped and set up anew: those that
+// still run would go on as another cluster.
+func ResetMembers(dataDir string) error {
+	if err := asOwner(dataDir); err != nil {
+		return err
+	}
+	if _, err := os.Stat(etcdDir(dataDir)); err != nil {
+		return err
+	}
+	if err := store.ResetMembers(etcdDir(dataDir)); err != nil {
+		return err
+	}
+	if err := os.Remove(peerCertPath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // prepare sees to this member's certificate.
 func (p *EtcdPeers) prepare(dataDir string, now time.Time) (*store.PeerOptions, error) {
+	if err := store.CheckMember(p.Name, p.Address); err != nil {
+		return nil, err
+	}
 	dir := etcdPKIDir(dataDir)
 	authority, existed, err := ca.LoadFrom(dir)
 	if err != nil {
 		return nil, fmt.Errorf("the CA of the etcd members: %w", err)
 	}
 	if !existed {
-		if p.Existing {
-			return nil, fmt.Errorf("no CA of the etcd members in %s: copy it from another master (a new one would not be trusted there)", dir)
+		if len(p.Join) > 0 {
+			return nil, fmt.Errorf("no CA of the etcd members in %s: this master needs the keys of the others (kt master keys)", dir)
 		}
 		if authority, err = ca.Generate(etcdCACommonName); err != nil {
 			return nil, err
@@ -54,12 +88,9 @@ func (p *EtcdPeers) prepare(dataDir string, now time.Time) (*store.PeerOptions, 
 			return nil, err
 		}
 	}
-	o := &store.PeerOptions{Name: p.Name, Listen: p.Listen, Members: p.Members, Existing: p.Existing,
-		CertFile: filepath.Join(dir, "peer.pem"), CAFile: filepath.Join(dir, "ca.crt")}
-	host, _, err := net.SplitHostPort(p.Members[p.Name])
-	if err != nil {
-		return nil, fmt.Errorf("etcd member %q: its address must be host:port: %w", p.Name, err)
-	}
+	o := &store.PeerOptions{Name: p.Name, Address: p.Address, Join: p.Join,
+		CertFile: peerCertPath(dataDir), CAFile: filepath.Join(dir, "ca.crt")}
+	host, _, _ := net.SplitHostPort(p.Address)
 	if raw, err := os.ReadFile(o.CertFile); err == nil && certUsable(authority, raw, raw, []string{host}, now) {
 		return o, nil
 	}

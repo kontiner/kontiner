@@ -6,18 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"go.etcd.io/etcd/client/pkg/v3/transport"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/client/v3/namespace"
 	"go.etcd.io/etcd/server/v3/embed"
@@ -56,69 +53,13 @@ type EtcdOptions struct {
 	// Unix socket, a private temporary one named in Dir+".endpoint") is
 	// its client socket, reachable only by this user (kt master backup).
 	Dir string
-	// Peers makes the embedded etcd one of several members. Nil: it is the
-	// only one, and has no network listener.
+	// Peers lets other members join the embedded etcd, or it them. Nil: it is
+	// the only one, and has no network listener.
 	Peers *PeerOptions
 	// Prefix namespaces the keys (default "/kontiner/").
 	Prefix string
 	// Timeout bounds each call (default 10s).
 	Timeout time.Duration
-}
-
-// PeerOptions are for an embedded etcd that is one of several members. They
-// talk to each other on the network, over mutual TLS.
-type PeerOptions struct {
-	Name    string            // this member's
-	Listen  string            // host:port to listen on
-	Members map[string]string // name -> host:port, of all members with this one
-	// Existing says that this member joins a cluster that runs and that has
-	// it on its list already. Otherwise all members start a new one together.
-	// It only matters while the data directory is empty.
-	Existing bool
-	// CertFile holds this member's certificate and its key, in one file so
-	// that both are replaced at once. etcd reads it at every handshake.
-	CertFile string
-	// CAFile is the CA of the members. It must sign nothing else: whoever has
-	// a certificate of it can read and change the whole state.
-	CAFile string
-}
-
-func (p *PeerOptions) configure(cfg *embed.Config) error {
-	self, ok := p.Members[p.Name]
-	if !ok {
-		return fmt.Errorf("store: etcd member %q is not among the members", p.Name)
-	}
-	if p.CertFile == "" || p.CAFile == "" {
-		return errors.New("store: etcd members need a certificate and a CA")
-	}
-	for name, addr := range p.Members {
-		if _, _, err := net.SplitHostPort(addr); err != nil || strings.ContainsAny(name, "=,") {
-			return fmt.Errorf("store: etcd member %q at %q: want a name and host:port", name, addr)
-		}
-	}
-	if _, _, err := net.SplitHostPort(p.Listen); err != nil {
-		return fmt.Errorf("store: etcd peer address: %w", err)
-	}
-	cfg.Name = p.Name
-	cfg.TickMs, cfg.ElectionMs = 100, 1000 // etcd's own: there is a network between them
-	cfg.ListenPeerUrls = []url.URL{{Scheme: "https", Host: p.Listen}}
-	cfg.AdvertisePeerUrls = []url.URL{{Scheme: "https", Host: self}}
-	var all []string
-	for name, addr := range p.Members {
-		all = append(all, name+"=https://"+addr)
-	}
-	slices.Sort(all)
-	cfg.InitialCluster, cfg.InitialClusterToken = strings.Join(all, ","), "kontiner"
-	if p.Existing {
-		cfg.ClusterState = embed.ClusterStateFlagExisting
-	}
-	cfg.PeerTLSInfo = transport.TLSInfo{CertFile: p.CertFile, KeyFile: p.CertFile, TrustedCAFile: p.CAFile,
-		ClientCertAuth: true, MinVersion: tls.VersionTLS13,
-		// By default a member is turned away when it connects from another
-		// address than its certificate names, such as a second one of its
-		// host. The CA already says who is a member.
-		SkipClientSANVerify: true}
-	return nil
 }
 
 // ErrEtcdUnavailable means etcd did not start or could not be reached.
@@ -146,12 +87,18 @@ func OpenEtcd(o EtcdOptions) (*EtcdKV, error) {
 		if err != nil {
 			return nil, err
 		}
-		srv, err := startEmbedded(o.Dir, o.Peers)
+		srv, err := startEmbedded(o.Dir, o.Peers, false)
 		if err != nil {
 			unlock()
 			return nil, err
 		}
 		e.embedded, e.unlock, e.client = srv, unlock, v3client.New(srv.Server)
+		if o.Peers != nil {
+			if err := e.settle(o.Peers.Address); err != nil {
+				e.Close()
+				return nil, err
+			}
+		}
 	} else {
 		c, err := clientv3.New(clientv3.Config{Endpoints: o.Endpoints, TLS: o.TLS, DialTimeout: o.Timeout})
 		if err != nil {
@@ -212,13 +159,17 @@ func lockFile(path string) (func(), error) {
 	return tryLock(path)
 }
 
+// noPeerURL is the address of an etcd that is alone: it needs one, and never
+// listens on it.
+const noPeerURL = "http://127.0.0.1:1"
+
 // maxSocketPath keeps a Unix socket path inside sun_path (108 bytes).
 const maxSocketPath = 100
 
 // startEmbedded runs an etcd with its data in dir. Without peers it is the
 // only member and has no peer listener. It serves clients only on a Unix
-// socket in a private directory.
-func startEmbedded(dir string, peers *PeerOptions) (*embed.Etcd, error) {
+// socket in a private directory. With alone it forgets all other members.
+func startEmbedded(dir string, peers *PeerOptions, alone bool) (*embed.Etcd, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return nil, err
 	}
@@ -240,12 +191,13 @@ func startEmbedded(dir string, peers *PeerOptions) (*embed.Etcd, error) {
 	cfg.TickMs, cfg.ElectionMs = 10, 100
 	// Keep 10 minutes of history; older revisions are compacted.
 	cfg.AutoCompactionMode, cfg.AutoCompactionRetention = "periodic", "10m"
-	cfg.MaxRequestBytes = 8 << 20              // a Box revision holds its whole manifest
-	peer, _ := url.Parse("http://127.0.0.1:1") // advertised for membership, never listened on
+	cfg.MaxRequestBytes = 8 << 20 // a Box revision holds its whole manifest
+	peer, _ := url.Parse(noPeerURL)
 	client := url.URL{Scheme: "unix", Host: sock}
 	cfg.ListenPeerUrls, cfg.AdvertisePeerUrls = nil, []url.URL{*peer}
 	cfg.ListenClientUrls, cfg.AdvertiseClientUrls = []url.URL{client}, []url.URL{client}
 	cfg.InitialCluster = cfg.InitialClusterFromName(cfg.Name)
+	cfg.ForceNewCluster = alone
 	if peers != nil {
 		if err := peers.configure(cfg); err != nil {
 			return nil, err

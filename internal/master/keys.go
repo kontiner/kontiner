@@ -46,6 +46,7 @@ const (
 )
 
 func importKeyPath(dataDir string) string  { return filepath.Join(dataDir, "master", "import.key") }
+func importedPath(dataDir string) string   { return filepath.Join(dataDir, "master", "keys-imported") }
 func secretsKeyPath(dataDir string) string { return filepath.Join(dataDir, "master", "secrets.key") }
 
 var geteuid = os.Geteuid // tests cannot run as root
@@ -82,6 +83,21 @@ func fresh(dataDir string) error {
 		}
 	}
 	return nil
+}
+
+// mustJoin refuses to start a master that has the keys of a cluster and no
+// state: it would be another cluster with the same identity.
+func mustJoin(dataDir string, o StoreOptions) error {
+	if len(o.EtcdEndpoints) > 0 || o.Peers != nil && len(o.Peers.Join) > 0 {
+		return nil
+	}
+	if _, err := os.Stat(importedPath(dataDir)); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(etcdDir(dataDir)); err == nil {
+		return nil
+	}
+	return errors.New("this master has the keys of a cluster and has not joined it: add it there with kt master member add, and pass the --etcd-join that it shows")
 }
 
 // RequestKeys returns the public key to pass to ExportKeys on another master.
@@ -231,7 +247,7 @@ func ImportKeys(dataDir string, r io.Reader, wantCA string) (*ca.CA, error) {
 	if old, err := os.ReadFile(secretsKeyPath(dataDir)); err == nil && !bytes.Equal(old, b.Secrets) {
 		return nil, fresh(dataDir)
 	}
-	if err := writeAtomic(secretsKeyPath(dataDir), b.Secrets, 0o600); err != nil {
+	if err := errors.Join(writeAtomic(importedPath(dataDir), nil, 0o600), writeAtomic(secretsKeyPath(dataDir), b.Secrets, 0o600)); err != nil {
 		return nil, err
 	}
 	// The directory comes last and at once: with it, this is a master.

@@ -45,6 +45,19 @@ func (e *EtcdKV) Lead(ctx context.Context, name string, waiting func(leader stri
 	if !e.shared {
 		return nil
 	}
+	outer := ctx
+	if e.embedded != nil { // it stops when this member is removed
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-e.embedded.Server.StopNotify():
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	s, err := concurrency.NewSession(e.client, concurrency.WithTTL(int(LeaderTTL/time.Second)))
 	if err != nil {
 		return wrap(err)
@@ -57,8 +70,11 @@ func (e *EtcdKV) Lead(ctx context.Context, name string, waiting func(leader stri
 	}
 	if err := el.Campaign(ctx, name); err != nil {
 		_ = s.Close()
+		if outer.Err() != nil {
+			return outer.Err()
+		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return fmt.Errorf("%w: the embedded etcd stopped: this master is no member any more (kt master member list on another one), or see its log", ErrEtcdUnavailable)
 		}
 		return fmt.Errorf("%w: wait to lead: %v", ErrEtcdUnavailable, err)
 	}
