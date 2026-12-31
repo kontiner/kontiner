@@ -68,8 +68,9 @@ type BoxStatus struct {
 	Instances []InstanceView  `json:"instances"`
 	// Events is what happened to the Box, oldest first.
 	Events []BoxEvent `json:"events"`
-	// Warnings are about its volumes: nearly full, without their size, or
-	// without a current standby copy.
+	// Warnings are about its volumes (nearly full, without their size, or
+	// without a current standby copy), and about workloads that scale without
+	// an Autoscaler.
 	Warnings []string `json:"warnings,omitempty"`
 	// Limits is nil when the Box has none.
 	Limits *BoxLimitsStatus `json:"limits,omitempty"`
@@ -131,6 +132,7 @@ func (m *Master) GetBoxStatus(box string) (BoxStatus, error) {
 	if out.Warnings, err = m.volumeWarnings(rec.Bundle.Volumes); err != nil {
 		return BoxStatus{}, err
 	}
+	out.Warnings = append(out.Warnings, scalingWarnings(&rec.Bundle)...)
 	all, _, err := m.assignments()
 	if err != nil {
 		return BoxStatus{}, err

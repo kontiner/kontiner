@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -28,9 +29,8 @@ func hpaSpec(s manifest.Scaling) hpa.Spec {
 }
 
 // ScaleWorkloads runs one pass of the horizontal autoscaler: for every
-// workload that scales horizontally (manifest.WorkloadSpec.Autoscale: mode
-// horizontal, or by default) it evaluates the CPU use the workers
-// reported and, when the replica count should change, records it as a new
+// workload that has an Autoscaler or a scaling key (manifest.Bundle.Autoscale)
+// it evaluates the CPU use the workers reported and, when the replica count should change, records it as a new
 // revision of the Box through PatchWorkload, which only starts or stops
 // instances.
 //
@@ -79,7 +79,7 @@ func (m *Master) ScaleWorkloads(now time.Time) error {
 			return err
 		}
 		for _, w := range rec.Bundle.Workloads {
-			sc, ok := w.Spec.Autoscale()
+			sc, ok := rec.Bundle.Autoscale(w)
 			if !ok {
 				continue
 			}
@@ -104,7 +104,7 @@ func (m *Master) ScaleWorkloads(now time.Time) error {
 func (m *Master) scaleWorkload(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], sc manifest.Scaling, instances []Assignment, now time.Time) error {
 	millis, err := quantity.ParseCPUMillis(w.Spec.Resources.Requests.CPU)
 	if err != nil || millis <= 0 {
-		return errors.New("horizontal scaling needs resources.requests.cpu (set scaling.mode manual to keep a fixed count)")
+		return errors.New("scaling needs resources.requests.cpu")
 	}
 	in := hpa.Input{Now: now, Current: w.Spec.Replicas, RequestCores: float64(millis) / 1000, Placed: len(instances)}
 	for _, a := range instances {
@@ -147,37 +147,62 @@ func declaredReplicas(b *manifest.Bundle) map[string]int {
 	return out
 }
 
-// keepScaledReplicas returns b with, for each workload that scales
-// horizontally in both prev and b and whose declared replicas did not change
-// since prev was applied, the replica count of prev bounded by b's min/max:
-// applying the same manifest again does not undo the autoscaler, while a
-// changed replicas is the operator's decision and applies as given. It
-// returns nil when nothing changes.
-func keepScaledReplicas(prev BoxRecord, b *manifest.Bundle) *manifest.Bundle {
+// keepScaledReplicas returns b with the replica counts that prev was scaled
+// to, for each workload whose declared replicas did not change since prev was
+// applied: applying the same manifest again does not undo the scaling, while a
+// changed replicas is the owner's decision and applies as given. An Autoscaler
+// starts within its minimum and maximum, and 0 replicas stay 0.
+//
+// A workload that is not scaled any more keeps its count too, so that removing
+// its Autoscaler stops nothing. held has those counts, for the next applies.
+func keepScaledReplicas(prev BoxRecord, b *manifest.Bundle) (_ *manifest.Bundle, held map[string]int) {
 	was := map[string]int{}
 	for _, w := range prev.Bundle.Workloads {
-		if _, ok := w.Spec.Autoscale(); ok {
+		n, isHeld := prev.HeldReplicas[w.Name]
+		if _, ok := prev.Bundle.Autoscale(w); ok || isHeld && n == w.Spec.Replicas {
 			was[w.Name] = w.Spec.Replicas
 		}
 	}
-	var out *manifest.Bundle
+	out := *b
+	out.Workloads = slices.Clone(b.Workloads)
 	for i, w := range b.Workloads {
-		n, ok := was[w.Name]
-		sc, scales := w.Spec.Autoscale()
+		n := w.Spec.Replicas
+		if n == 0 || len(w.Spec.Volumes) > 0 {
+			continue
+		}
+		before, ok := was[w.Name]
 		declared, known := prev.DeclaredReplicas[w.Name]
-		if !ok || !scales || !known || declared != w.Spec.Replicas {
-			continue
+		kept := ok && known && declared == n
+		if kept {
+			n = before
 		}
-		n = max(sc.MinReplicas, min(sc.MaxReplicas, n))
-		if n == w.Spec.Replicas {
-			continue
+		sc, scales := b.Autoscale(w)
+		_, own := b.Autoscaler(w.Name)
+		if scales && (kept || own) {
+			n = max(sc.MinReplicas, min(sc.MaxReplicas, n))
 		}
-		if out == nil {
-			c := *b
-			c.Workloads = append([]manifest.Named[manifest.WorkloadSpec](nil), b.Workloads...)
-			out = &c
+		if !scales && n != w.Spec.Replicas {
+			if held == nil {
+				held = map[string]int{}
+			}
+			held[w.Name] = n
 		}
 		out.Workloads[i].Spec.Replicas = n
+	}
+	return &out, held
+}
+
+// scalingWarnings names the workloads that scale without being told to.
+func scalingWarnings(b *manifest.Bundle) []string {
+	var out []string
+	for _, w := range b.Workloads {
+		if _, ok := b.Autoscaler(w.Name); ok || w.Spec.Scaling != (manifest.Scaling{}) {
+			continue
+		}
+		if sc, ok := w.Spec.Autoscale(); ok {
+			out = append(out, fmt.Sprintf("workload %s scales between %d and %d replicas by default, until the Box is next applied: add an Autoscaler to keep it",
+				w.Name, sc.MinReplicas, sc.MaxReplicas))
+		}
 	}
 	return out
 }

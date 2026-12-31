@@ -1,8 +1,6 @@
 package master
 
 import (
-	"slices"
-
 	"github.com/savana-id/kontiner/internal/manifest"
 )
 
@@ -22,8 +20,8 @@ func (m *Master) Manifest(box string) (BoxManifest, error) {
 	if err != nil {
 		return BoxManifest{}, err
 	}
-	b := rec.Bundle
-	b.Workloads = slices.Clone(b.Workloads)
+	// Before the replicas: the default bounds depend on the current count.
+	b := *rec.Bundle.WithDefaultScalingDeclared()
 	for i := range b.Workloads {
 		if b.Workloads[i].Spec.Global() {
 			b.Workloads[i].Spec.Replicas = 0

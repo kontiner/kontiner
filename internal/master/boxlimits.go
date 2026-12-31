@@ -233,7 +233,7 @@ func boxNeeds(b *manifest.Bundle, sizes map[string]int64) boxNeed {
 	}
 	for _, w := range b.Workloads {
 		n := w.Spec.Replicas
-		if sc, ok := w.Spec.Autoscale(); ok {
+		if sc, ok := b.Autoscale(w); ok {
 			n = max(n, sc.MaxReplicas)
 		}
 		add(w.Spec, n)

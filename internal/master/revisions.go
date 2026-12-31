@@ -173,6 +173,7 @@ func bundleChanges(old, now *manifest.Bundle) []RevisionChange {
 	out = append(out, specChanges("CronJob", old.CronJobs, now.CronJobs)...)
 	out = append(out, specChanges("Service", old.Services, now.Services)...)
 	out = append(out, specChanges("Ingress", old.Ingresses, now.Ingresses)...)
+	out = append(out, specChanges("Autoscaler", old.Autoscalers, now.Autoscalers)...)
 	out = append(out, specChanges("ExternalSecret", old.ExternalSecrets, now.ExternalSecrets)...)
 	out = append(out, specChanges("ExternalConfig", old.ExternalConfigs, now.ExternalConfigs)...)
 	volumes := func(b *manifest.Bundle) (l []manifest.Named[map[string]string]) {

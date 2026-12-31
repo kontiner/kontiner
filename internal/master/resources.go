@@ -103,6 +103,20 @@ type IngressSummary struct {
 	Backends int    `json:"backends"`
 }
 
+// AutoscalerSummary is one Autoscaler of one Box.
+type AutoscalerSummary struct {
+	Box                  string  `json:"box"`
+	Name                 string  `json:"name"`
+	Workload             string  `json:"workload"`
+	MinReplicas          int     `json:"minReplicas"`
+	MaxReplicas          int     `json:"maxReplicas"`
+	TargetCPUUtilization float64 `json:"targetCPUUtilization"`
+	Replicas             int     `json:"replicas"` // that the workload is to have now
+	// CPUUtilization is what it last measured, as a fraction of the CPU
+	// request; nil when there is no measurement.
+	CPUUtilization *float64 `json:"cpuUtilization,omitempty"`
+}
+
 // VolumeSummary is one named volume as the control plane knows it.
 type VolumeSummary struct {
 	Name       string   `json:"name"`
@@ -274,6 +288,40 @@ func (m *Master) ListIngresses() ([]IngressSummary, error) {
 	for _, r := range routes {
 		out = append(out, IngressSummary{Box: r.Box, Name: r.Ingress, Host: r.Host, Path: r.Path, Service: r.Service,
 			TLSRef: r.TLSRef, Backends: len(r.Backends)})
+	}
+	return out, nil
+}
+
+// ListAutoscalers lists every Autoscaler of every Box.
+func (m *Master) ListAutoscalers() ([]AutoscalerSummary, error) {
+	boxes, err := m.boxRecords()
+	if err != nil {
+		return nil, err
+	}
+	measured := map[string]float64{}
+	if m.Autoscaler != nil {
+		for _, s := range m.Autoscaler.Statuses() {
+			if s.HasSample {
+				measured[s.Workload] = s.Utilization
+			}
+		}
+	}
+	out := []AutoscalerSummary{}
+	for _, rec := range boxes {
+		for _, a := range rec.Bundle.Autoscalers {
+			for _, w := range rec.Bundle.Workloads {
+				if w.Name != a.Spec.Workload {
+					continue
+				}
+				sc, _ := rec.Bundle.Autoscale(w)
+				x := AutoscalerSummary{Box: rec.Name, Name: a.Name, Workload: w.Name, MinReplicas: sc.MinReplicas,
+					MaxReplicas: sc.MaxReplicas, TargetCPUUtilization: sc.TargetCPUUtilization, Replicas: w.Spec.Replicas}
+				if u, ok := measured[hpaKey(rec.Name, w.Name)]; ok {
+					x.CPUUtilization = &u
+				}
+				out = append(out, x)
+			}
+		}
 	}
 	return out, nil
 }
