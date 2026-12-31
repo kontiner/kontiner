@@ -10,7 +10,7 @@
 - **Apps keep running.** A volume is copied from a Btrfs snapshot. It holds what a power cut at that moment would leave: databases such as PostgreSQL recover from that by themselves. An app that cannot needs its own dump.
 - **Encrypted on the host** with [age](https://age-encryption.org). Hosts hold only the public key, so neither the bucket's provider nor someone on a host can read old backups.
 - **Kept:** every copy of the last two days, then the newest of each of 7 days and 4 weeks. Old copies of an item are deleted only after a new one of it was stored. Backups of a deleted volume stay until you delete them from the bucket.
-- **Not covered:** images, stateless containers, and the state in an [external etcd](setup-master.md#ha-optional), which needs etcd's own backup.
+- **Not covered:** images, stateless containers, and the state in an [external etcd](setup-master.md#one-master-per-cluster), which needs etcd's own backup.
 
 ## Set up
 

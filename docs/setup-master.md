@@ -314,6 +314,11 @@ kt restore status      # the post-restore hold (see below)
 
 Schedule backups of etcd, Vault, and the registry separately. Test control plane restores in isolation. See the recovery section in [DESIGN.md](../DESIGN.md).
 
-## HA (optional)
+## One master per cluster
 
-For high availability, use three etcd members, controllers with leader election, and a stable API endpoint in front of several masters. Start with a single master for the MVP.
+A cluster has one master. Several masters are [planned](../PLAN.md#several-masters), not built.
+
+- **While the master is down,** applications keep running, workers keep forwarding traffic, and Traefik keeps its routes. Nothing can be deployed, scaled, or repaired, and an instance that ends is not started again until the master is back.
+- **Never run two masters on the same state.** With an external etcd nothing prevents it: both would run the controllers and the scheduler, and place instances twice.
+- **An external etcd cluster** (`--etcd-endpoints`) protects the stored state against the loss of an etcd member. It does not make the master itself redundant. Back it up with etcd's own tools.
+- **To recover from the loss of the master host,** keep [backups](backup.md) on another machine.
