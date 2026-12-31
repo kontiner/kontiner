@@ -13,7 +13,7 @@
 #                      (master and worker installs add btrfs-progs with
 #                      apt-get or dnf when the btrfs tool is missing)
 #   --no-firewall      (master/worker) leave an active ufw as it is
-#   --open-nodeports   (master/worker) also open NodePorts 30000-32767/tcp in ufw
+#   --open-nodeports   (master/worker) also open NodePorts 30000-32767, TCP and UDP, in ufw
 #   KONTINER_RELEASES_URL  a mirror laid out like GitHub Releases
 #                          (default https://github.com/savana-id/kontiner/releases)
 #
@@ -59,7 +59,7 @@ Usage: install.sh [--version vX.Y.Z] [--bin-dir DIR] [--server URL --credentials
   --no-firewall  leave an active ufw unchanged (default: allow the API port on
              a master, instance DNS and forwarding on kontiner0, and IP-in-IP
              between workers)
-  --open-nodeports  also allow Service NodePorts (30000-32767/tcp) in ufw
+  --open-nodeports  also allow Service NodePorts (30000-32767, TCP and UDP) in ufw
   first worker setup reads the token from the terminal or KONTINER_JOIN_TOKEN
 USAGE
 }
@@ -307,7 +307,10 @@ setup_firewall() {
 		ufw_rule allow in on kontiner0 to any port 53 comment 'Kontiner instance DNS'
 		ufw_rule route allow in on kontiner0 comment 'Kontiner instance traffic'
 		ufw_rule route allow out on kontiner0 comment 'Kontiner instance traffic'
-		[ -z "$open_nodeports" ] || ufw_rule allow 30000:32767/tcp comment 'Kontiner NodePorts'
+		if [ -n "$open_nodeports" ]; then
+			ufw_rule allow 30000:32767/tcp comment 'Kontiner NodePorts'
+			ufw_rule allow 30000:32767/udp comment 'Kontiner NodePorts'
+		fi
 		ufw_ipip
 	elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
 		echo "kt install: warning: firewalld is running and was left as it is; allow instance DNS (port 53 from 10.88.0.0/16), forwarding on kontiner0, IP protocol 4 from other workers${port:+, and $port/tcp for the API}" >&2
