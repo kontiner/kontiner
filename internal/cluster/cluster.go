@@ -99,6 +99,10 @@ type Node struct {
 	// VolumeUsage is of the last report, by volume name. A volume that
 	// nothing measures is missing.
 	VolumeUsage map[string]VolumeUsage `json:"volumeUsage,omitempty"`
+	// Guarded are the volumes whose instances the agent stops by itself when
+	// it loses contact, and GuardError says why there are not more.
+	Guarded    []string `json:"guarded,omitempty"`
+	GuardError string   `json:"guardError,omitempty"`
 }
 
 // VolumeUsage is what a volume uses and may use, by the quota of its
@@ -146,6 +150,10 @@ const FeatureStandby = "standby"
 // FeatureStandbyFailover is reported by an agent that can make a volume from
 // the standby copy that it holds.
 const FeatureStandbyFailover = "standby-failover"
+
+// FeatureSelfStop is reported by an agent that can stop the instances of a
+// volume by itself, and answers other workers for its standby copies.
+const FeatureSelfStop = "self-stop"
 
 // HasFeature reports whether the agent reported feature f.
 func (n Node) HasFeature(f string) bool {

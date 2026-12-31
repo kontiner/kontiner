@@ -64,7 +64,7 @@ func TestFailoverPlan(t *testing.T) {
 	if n, _ := l.m.Nodes.Get("b"); n.Fenced {
 		t.Error("fenced, although nothing can follow")
 	}
-	if err := l.m.setStandbys(map[string]string{"wal": "a"}, "ops", l.now); err != nil {
+	if err := l.m.setStandbys(map[string]standbyChoice{"wal": {node: "a"}}, "ops", l.now); err != nil {
 		t.Fatal(err)
 	}
 	l.copied("wal", "a")
@@ -145,7 +145,7 @@ func TestFailoverInterrupted(t *testing.T) {
 		t.Errorf("request: %v %v", vs, err)
 	}
 	// Dropping the standby from the manifest forgets the node, not the failover.
-	if err := l.m.setStandbys(map[string]string{"data": ""}, "ops", l.now); err != nil {
+	if err := l.m.setStandbys(map[string]standbyChoice{"data": {}}, "ops", l.now); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := l.m.standbys(); r["data"].Failover == nil || r["data"].target("a") != "b" && r["data"].Node != "" {

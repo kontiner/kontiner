@@ -74,6 +74,9 @@ type Master struct {
 	// silentNodes compares heartbeats with (nil: time.Now).
 	started time.Time
 	clock   func() time.Time
+
+	suspectMu sync.Mutex
+	suspects  map[string]*suspicion // by volume (autofailover.go)
 	// short holds the Boxes that had lost instances at the last look of
 	// repairBoxes.
 	short   map[string]bool

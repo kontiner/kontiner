@@ -104,6 +104,9 @@ type Syncer struct {
 	Mover *Mover
 	// Standby, when set, keeps the standby copies of volumes up to date.
 	Standby *Standby
+	// Guard, when set, stops instances whose volumes fail over by themselves
+	// when this worker loses contact.
+	Guard *Guard
 	// Volumes, when set, creates requested volumes and reports the node's
 	// volumes with each status report.
 	Volumes *LocalVolumes
@@ -139,6 +142,8 @@ type Syncer struct {
 	// nodeUsage and volumeUsage: the master said that it takes the usage of
 	// the host and of the volumes.
 	nodeUsage, volumeUsage bool
+	// selfStop: it takes what Guard reports.
+	selfStop bool
 }
 
 // Run syncs every Interval, and soon after a change on the master or in a
@@ -264,11 +269,20 @@ func (s *Syncer) Sync(ctx context.Context) error {
 	if s.Host != nil && s.nodeUsage {
 		rep.Usage = s.Host()
 	}
+	if s.Guard != nil && s.Interval <= maxGuardInterval {
+		rep.Features = append(rep.Features, cluster.FeatureSelfStop)
+		if s.selfStop {
+			rep.Guarded, rep.GuardError, rep.Refusing = s.Guard.Report()
+		}
+	}
+	sent := s.Guard.Clock()
 	err := s.API.ReportStatus(ctx, rep)
 	if err != nil {
 		// It may be an older master now, which refuses a report with usage.
 		// The next report goes without, until a list asks for it again.
-		s.nodeUsage, s.volumeUsage = false, false
+		s.nodeUsage, s.volumeUsage, s.selfStop = false, false, false
+	} else {
+		s.Guard.Heard(sent)
 	}
 	// A stale control-plane epoch (the master's state was restored): the
 	// assignment list below carries the new one; resync from it.
@@ -287,7 +301,8 @@ func (s *Syncer) Sync(ctx context.Context) error {
 		fmt.Fprintf(s.Log, "worker: control plane restored (epoch %d -> %d): reconciling to its assignments\n", s.cpEpoch, list.ControlPlaneEpoch)
 	}
 	s.epoch, s.cpEpoch, s.listed = list.FenceEpoch, list.ControlPlaneEpoch, true
-	s.nodeUsage, s.volumeUsage = list.NodeUsage, list.VolumeUsage
+	s.nodeUsage, s.volumeUsage, s.selfStop = list.NodeUsage, list.VolumeUsage, list.SelfStop
+	s.Guard.Update(list.Guard, list.Items, list.Watch, list.Standby)
 	if s.Ship != nil {
 		s.Ship.Update(list)
 	}

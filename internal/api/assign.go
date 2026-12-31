@@ -46,6 +46,13 @@ type AssignmentList struct {
 	// them at all.
 	Standby       []master.StandbyTask `json:"standby,omitempty"`
 	StandbyCopies bool                 `json:"standbyCopies,omitempty"`
+	// SelfStop says that the master takes StatusReport.Guarded and the like.
+	// Guard are the volumes whose instances this worker stops when neither the
+	// master nor their standby node answers. Watch are those that it is the
+	// standby of and whose active node seems lost.
+	SelfStop bool               `json:"selfStop,omitempty"`
+	Guard    []master.GuardTask `json:"guard,omitempty"`
+	Watch    []string           `json:"watch,omitempty"`
 	// MasterVersion and AgentVersion are the versions of the master and of
 	// this node's agent as it last reported (for kt upgrade).
 	MasterVersion string `json:"masterVersion,omitempty"`
@@ -107,6 +114,7 @@ func (s *Server) nodeAssignments(w http.ResponseWriter, r *http.Request, id Iden
 	if !ok {
 		return
 	}
+	s.M.NoteContact(id.Name) // before anything is read
 	items, held, err := s.M.HeldAssignments(id.Name)
 	if err != nil {
 		fromError(w, err)
@@ -142,6 +150,11 @@ func (s *Server) nodeAssignments(w http.ResponseWriter, r *http.Request, id Iden
 	}
 	list.StandbyCopies = true
 	if list.Standby, err = s.M.StandbyTasks(id.Name, s.now()); err != nil {
+		fromError(w, err)
+		return
+	}
+	list.SelfStop, list.Watch = true, s.M.StandbyWatch(id.Name)
+	if list.Guard, err = s.M.GuardTasks(id.Name, s.now()); err != nil {
 		fromError(w, err)
 		return
 	}

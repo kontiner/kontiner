@@ -237,6 +237,9 @@ func (m *Master) volumeWarnings(volumes []string) ([]string, error) {
 		if st, ok := standbys[v]; ok && st.Late {
 			out = append(out, fmt.Sprintf("volume %s has no current standby copy: %s", v, st.Text(now)))
 		}
+		if st, ok := standbys[v]; ok && st.Failover == "blocked" {
+			out = append(out, fmt.Sprintf("volume %s would not fail over by itself now: %s", v, st.FailoverReason))
+		}
 		for _, n := range nodes {
 			if !n.HasVolume(v) {
 				continue

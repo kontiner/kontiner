@@ -48,7 +48,7 @@ spec:
 
 - **Every 30 seconds** the worker takes a snapshot and sends what changed since the last one. The first copy is the whole volume. The application keeps running, and the copy is what a power cut would have left. Later copies start late if one takes longer than that.
 - **How old the copy is** stands in `kt get vol` and `kt describe box`, with the last error. `kt describe box` warns when there is no copy, or none of the last 5 minutes. For an alert, use the metric [`kontiner_volume_standby_late`](observability.md).
-- **If the node of the volume is lost,** an operator can [go on from the copy](#go-on-from-the-standby-copy). Kontiner does not do that by itself.
+- **If the node of the volume is lost,** an operator can [go on from the copy](#go-on-from-the-standby-copy). With `failover: automatic`, Kontiner [does it by itself](#fail-over-without-an-operator).
 - **It is no backup.** A deleted file is gone from the copy after 30 seconds. Set up [backups](backup.md) too.
 - **Its space** is that of the volume, on the standby node. The storage limit of the Box does not count it.
 - **The node is only the one you name.** Kontiner never picks another. A new volume is not placed on its standby node. If you move the volume there, copying stops until you name another node.
@@ -77,6 +77,25 @@ kt node failover worker-a --method power   # stop, power, or storage, as for unf
 - **A node that still reports** is refused: move its instances instead, or fence it first.
 
 When the node is back, run `kt node unfence worker-a --method stop --all` and `kt node uncordon worker-a`. It deletes its old volume and becomes the standby. It needs only what changed since the copy, if it still has that one. The manifest stays as it is: `standby:` can go on naming the node that now has the volume, and the copy is then on the other one.
+
+### Fail over without an operator
+
+```yaml
+    - { kind: Volume, name: notes-data, standby: worker-b, failover: automatic }
+```
+
+When the node of the volume is lost, the workload starts on the standby node by itself, from the newest copy. In tests on two VMs, with the network cut and with a hung agent, it was ready again about 90 seconds later. A longer `stopTimeout` adds to that.
+
+- **Writes after the copy are lost,** as with a failover by an operator.
+- **The workload can stop although its node is healthy.** The master cannot tell a lost node from one that is cut off. So a worker that hears neither the master nor the standby node for 20 seconds stops the workload itself, and two copies never write at the same time. If the standby node also runs the master, losing that one machine is enough to stop the workload. Where that is worse than waiting for an operator, leave `failover: automatic` out.
+- **The master alone may be down.** The worker then asks the standby node, and the workload goes on.
+- **A watchdog restarts the node of the volume,** with everything on it, if the Kontiner agent there hangs or dies for 15 seconds, or if the workload does not stop in time. The worker uses the first free `/dev/watchdogN`, or loads the kernel's `softdog`. `softdog` cannot help if the kernel itself hangs, while a hardware watchdog can.
+- **Stopping the agent stops the workload** first, for up to its `stopTimeout`. That includes an upgrade.
+- **When the node is back,** it deletes its old volume and becomes the standby. There is nothing to unfence.
+- **All volumes of a workload** need `failover: automatic` and the same standby node. Otherwise none of them fails over by itself.
+- **Both workers** need the instance network and a Kontiner version with this feature. They talk to each other on TCP port 9435 of that network, with their cluster certificates. No port has to be opened between the hosts.
+
+`kt get vol` shows `automatic failover` once everything is in place, and `not ready` otherwise. `kt describe box` says what is missing.
 
 ## Run an image without a manifest
 

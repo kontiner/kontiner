@@ -540,17 +540,24 @@ func volumeSize(m map[string]any) string {
 	return ""
 }
 
-// volumeStandby is the standby node and how old the copy there is.
+// volumeStandby is the standby node, how old the copy there is, and whether
+// the volume fails over to it by itself.
 func volumeStandby(m map[string]any) string {
 	st, ok := m["standby"].(map[string]any)
 	if !ok {
 		return ""
 	}
-	old := age("copiedAt")(st)
-	if old == "" {
-		return field("node")(st) + " (no copy)"
+	text := "no copy"
+	if old := age("copiedAt")(st); old != "" {
+		text = old + " old"
 	}
-	return field("node")(st) + " (" + old + " old)"
+	switch field("failover")(st) {
+	case "automatic":
+		text += ", automatic failover"
+	case "blocked":
+		text += ", automatic failover not ready"
+	}
+	return field("node")(st) + " (" + text + ")"
 }
 
 // volumeUsed is empty when nothing counts what the volume holds.

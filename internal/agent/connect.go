@@ -371,6 +371,11 @@ func ConnectMaster(dataDir string) (*Master, error) {
 	return &Master{Server: info.Server, Node: info.NodeName, HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr, CheckRedirect: noRedirect}}, nil
 }
 
+// TLS is this worker's identity, and the CA of the cluster.
+func (m *Master) TLS() *tls.Config {
+	return m.HTTP.Transport.(*http.Transport).TLSClientConfig.Clone()
+}
+
 func (m *Master) nodeURL(suffix string) string {
 	return m.Server + "/api/v1/nodes/" + url.PathEscape(m.Node) + suffix
 }

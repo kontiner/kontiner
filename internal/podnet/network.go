@@ -434,3 +434,11 @@ func VethName(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return "kv" + hex.EncodeToString(sum[:5])
 }
+
+// Gateway is this worker's address on the instance network, invalid before the
+// first plan.
+func (n *Network) Gateway() netip.Addr {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.gateway
+}
