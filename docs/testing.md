@@ -29,6 +29,13 @@ Never run them on a cluster that someone depends on.
 
 **Fails if** `st` ever runs twice, or if something needs a restart of the worker to recover.
 
+### With a standby copy
+
+1. Name `w1` as the standby of the volume of `st`, write a file, and wait until `kt get vol` shows a newer copy.
+2. Take the network of `w2` down, and write to the file on `w2`.
+3. After 30 seconds, `kt node failover w2` shows the age of the copy. With `--method stop`, `st` starts on `w1` with the file as it was in the copy.
+4. Bring the network back. `w2` stops its old instance. After `kt node unfence w2 --method stop --all` and `kt node uncordon w2` it deletes its old volume, and `kt get vol` shows `w2` as the standby.
+
 ## 3. Disk pressure
 
 1. Run a Box with an image from a registry on `w2`, and delete the Box. The image stays in the cache.

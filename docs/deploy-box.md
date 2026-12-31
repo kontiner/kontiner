@@ -48,12 +48,35 @@ spec:
 
 - **Every 30 seconds** the worker takes a snapshot and sends what changed since the last one. The first copy is the whole volume. The application keeps running, and the copy is what a power cut would have left. Later copies start late if one takes longer than that.
 - **How old the copy is** stands in `kt get vol` and `kt describe box`, with the last error. `kt describe box` warns when there is no copy, or none of the last 5 minutes. For an alert, use the metric [`kontiner_volume_standby_late`](observability.md).
-- **The copy is not mounted, and nothing starts from it yet.** Failover is not built.
+- **If the node of the volume is lost,** an operator can [go on from the copy](#go-on-from-the-standby-copy). Kontiner does not do that by itself.
 - **It is no backup.** A deleted file is gone from the copy after 30 seconds. Set up [backups](backup.md) too.
 - **Its space** is that of the volume, on the standby node. The storage limit of the Box does not count it.
 - **The node is only the one you name.** Kontiner never picks another. A new volume is not placed on its standby node. If you move the volume there, copying stops until you name another node.
 - **Without `standby:`** in the next apply, copying stops and the copy is removed. After a change to another node, the old copy stays until the new one is complete.
 - **Both workers** need Btrfs and a Kontiner version with this feature. The data goes through the master, as with a move.
+
+### Go on from the standby copy
+
+When the node of a volume is lost, first look at what a failover would do. This changes nothing:
+
+```sh
+kt node failover worker-a
+# volume notes-data: can go on on worker-b, from the copy of 45s ago; later writes are lost
+```
+
+Then make sure that the node runs nothing any more, and say how:
+
+```sh
+kt node failover worker-a --method power   # stop, power, or storage, as for unfence
+```
+
+- **Writes after the copy are lost.** If the node can come back soon with its disk, waiting loses nothing.
+- **The master cannot check `--method`.** If the node is only cut off, its instance goes on writing until the node hears from the master, and those writes are lost.
+- **What happens:** the node is fenced, the standby node makes the volume from its newest copy, and the workload starts there. In a test on two VMs with a small volume that took about 3 seconds.
+- **All volumes of a workload go together.** If one has no copy on the same node, all of them stay, and the command says why.
+- **A node that still reports** is refused: move its instances instead, or fence it first.
+
+When the node is back, run `kt node unfence worker-a --method stop --all` and `kt node uncordon worker-a`. It deletes its old volume and becomes the standby. It needs only what changed since the copy, if it still has that one. The manifest stays as it is: `standby:` can go on naming the node that now has the volume, and the copy is then on the other one.
 
 ## Run an image without a manifest
 
@@ -345,7 +368,7 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
   - A rollout waits for old instances to stop, one step after another, and that counts toward `progressDeadline`. Allow for it with many replicas.
   - Changing `stopTimeout` replaces the instances. The old ones still stop with the value they were started with.
 - **Set a readiness check behind an Ingress.** Without one, an instance counts as ready once its process runs, so it can get requests before it can answer them. `kt apply` prints a warning about this, and applies the Box anyway.
-- **Workloads with volumes (single writer).** The old instance is stopped first. The new instance is scheduled to the node that owns the volume only after there is **proof**: the worker reports `Stopped` with the volume unmounted, or proof of stop accepted at unfence covers the instance and its volume. A fenced flag or a lost node alone is **not** proof.
+- **Workloads with volumes (single writer).** The old instance is stopped first. The new instance is scheduled to the node that owns the volume only after there is **proof**: the worker reports `Stopped` with the volume unmounted, or proof of stop accepted at unfence covers the instance and its volume. A failover by an operator takes the operator's word for that. A fenced flag or a lost node alone is **not** proof.
 - **Instances with the same spec are kept.** An instance whose Workload spec is identical to the target counts as current, whatever revision created it. An apply that only changes a Service/Ingress, or a rollback to what is already running, restarts nothing.
 - **Failure and abort restore.** Causes of failure: a target-revision instance is `Failed`, a replica cannot be scheduled with no way forward, or the deadline passes. On failure or abort, the controller converges the Box back to the **last successful revision** with the same rules, including restarting old instances that were stopped. The operation then ends `Failed`/`Aborted` with a reason, for example "…; restored revision 2 (last successful)". Without an earlier successful revision, the Box's instances are stopped.
 - **Desired vs. actual.** A failed revision stays recorded as the desired state. `kt describe box NAME` shows the desired revision, the last successful revision, the latest operation, and the actual instances. To bring them in line, run an explicit rollback: `kt rollback box NAME [--to-revision N] --wait`. A rollback is recorded as a new revision with that revision's contents.
@@ -391,7 +414,7 @@ After the same 30 seconds, the master replaces the instances without volumes on 
   Changing this value replaces the instances.
 - **The old instance keeps its place until the new one is ready.** If the node reports before that, the old one stays.
 - **Without room on another node,** nothing starts, and the master keeps looking. With room for some, those are placed; the repair then ends as `Failed`, and the next one starts after 2 minutes at the earliest.
-- **Not replaced:** instances with volumes, whose data is on the node; runs of a CronJob; and a Box whose latest revision never succeeded.
+- **Not replaced:** instances with volumes, whose data is on the node (see [the standby copy](#go-on-from-the-standby-copy)); runs of a CronJob; and a Box whose latest revision never succeeded.
 - **After a start of the master** it first gives the workers 30 seconds to report.
 
 ### Limit a whole Box
