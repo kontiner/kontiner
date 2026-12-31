@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -361,6 +362,12 @@ type WorkloadSpec struct {
 	// reporting: WhenLostReplace (default) or WhenLostWait. One with volumes
 	// always waits.
 	WhenNodeLost string `yaml:"whenNodeLost,omitempty" json:"whenNodeLost,omitempty"`
+	// NodeSelector: the instances run only on nodes with these labels
+	// (kt node label). Changing it replaces them.
+	NodeSelector map[string]string `yaml:"nodeSelector,omitempty" json:"nodeSelector,omitempty"`
+	// NodePreference: a new instance goes to a node with these labels, or with
+	// most of them, as long as one has room, and to any other after that.
+	NodePreference map[string]string `yaml:"nodePreference,omitempty" json:"nodePreference,omitempty"`
 	// RestartedAt (RFC 3339) is set by kt rollout restart. Changing it
 	// replaces every instance with a rolling update although nothing else
 	// changed. An apply that leaves it out keeps the current value.
@@ -1309,6 +1316,7 @@ func checkWorkload(at string, s WorkloadSpec, members map[string]bool, p *proble
 	default:
 		p.add(at, "whenNodeLost must be replace or wait")
 	}
+	validateNodeLabels(at, s, p)
 	surge, unavail := s.Rollout.Surge(), s.Rollout.Unavailable()
 	switch {
 	case surge < 0 || unavail < 0:
@@ -1378,4 +1386,20 @@ func jsonable(v any) any {
 		return t
 	}
 	return v
+}
+
+func validateNodeLabels(at string, s WorkloadSpec, p *problems) {
+	for _, f := range []struct {
+		name   string
+		labels map[string]string
+	}{{"nodeSelector", s.NodeSelector}, {"nodePreference", s.NodePreference}} {
+		if len(f.labels) > cluster.MaxLabels {
+			p.add(at, "%s: at most %d labels", f.name, cluster.MaxLabels)
+		}
+		for _, k := range slices.Sorted(maps.Keys(f.labels)) {
+			if err := cluster.ValidateLabel(k, f.labels[k]); err != nil {
+				p.add(at, "%s: %v", f.name, err)
+			}
+		}
+	}
 }

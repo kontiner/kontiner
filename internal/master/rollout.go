@@ -172,8 +172,10 @@ func ready(a Assignment, nodes map[string]cluster.Node) bool {
 // only other members, or a rollback to what is running, restarts nothing.
 // Replicas, scaling, rollout, and the progress deadline shape the workload,
 // not its instances: changing them adds or stops instances and replaces none.
+// The preference for nodes is only for new ones.
 func specDigest(spec manifest.WorkloadSpec) string {
 	spec.Replicas, spec.Scaling, spec.Rollout, spec.ProgressDeadline = 0, manifest.Scaling{}, manifest.Rollout{}, ""
+	spec.NodePreference = nil
 	raw, _ := json.Marshal(spec)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:8])
@@ -1035,6 +1037,7 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	}
 	placeFor(&req, rec.Name, list)
 	oneIngressPerNode(&req, rec.Name, w, fresh)
+	req.Running = running(rec.Name, w, fresh)
 	fit := withAllocations(list, fresh)
 	if wait, failure, err := m.provisionVolumes(rec, req, fit, now); err != nil {
 		return mem, "", false, err
@@ -1080,7 +1083,8 @@ func request(s manifest.WorkloadSpec) (scheduler.Request, error) {
 	for _, v := range s.Volumes {
 		vols = append(vols, v.Name)
 	}
-	return scheduler.Request{Resources: cluster.Resources{CPUMillis: cpu, MemBytes: mem}, RequiredVolumes: vols}, nil
+	return scheduler.Request{Resources: cluster.Resources{CPUMillis: cpu, MemBytes: mem}, RequiredVolumes: vols,
+		NodeSelector: s.NodeSelector, NodePreference: s.NodePreference}, nil
 }
 
 // WithAllocated returns copies of nodes with Allocated as the scheduler
