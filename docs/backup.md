@@ -5,7 +5,7 @@
 | Host | What is backed up |
 |---|---|
 | Worker | every volume on it |
-| Master | the cluster state, the CA, the enrollment tokens, the key of the Secrets, and the system worker's volumes |
+| Master | the cluster state, the CA, the key of the Secrets, and the system worker's volumes |
 
 - **Apps keep running.** A volume is copied from a Btrfs snapshot. It holds what a power cut at that moment would leave: databases such as PostgreSQL recover from that by themselves. An app that cannot needs its own dump.
 - **Encrypted on the host** with [age](https://age-encryption.org). Hosts hold only the public key, so neither the bucket's provider nor someone on a host can read old backups.
@@ -84,7 +84,7 @@ When the master host is lost, a new one takes its place. Applications on the wor
    sudo systemctl stop kontiner-control-plane.target kontiner-master kontiner-master-worker
    cd /var/lib/kontiner-master && sudo mv master master.new
    sudo install -d -m 0700 -o kontiner-master -g kontiner-master master
-   sudo sh -c 'cd /root/restore && cp -a pki tokens.json /var/lib/kontiner-master/master/ && { [ ! -e secrets.key ] || cp -a secrets.key /var/lib/kontiner-master/master/; }'
+   sudo sh -c 'cd /root/restore && cp -a pki /var/lib/kontiner-master/master/ && { [ ! -e secrets.key ] || cp -a secrets.key /var/lib/kontiner-master/master/; }'
    sudo chown -R kontiner-master: master
    sudo install -m 0600 -o kontiner-master -g kontiner-master /root/restore/state.json state.json
    sudo -u kontiner-master kt master restore --new-host --data-dir /var/lib/kontiner-master --from /var/lib/kontiner-master/state.json

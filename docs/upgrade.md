@@ -49,7 +49,7 @@ sudo kt upgrade      # on the master host first, then on each worker, one at a t
   workers can take over its instances.
 - `--version vX.Y.Z` picks a release, also an older one. Pass `--no-firewall` if
   you installed with it.
-- The backup covers the state only. Keep separate copies of the CA, the tokens,
+- The backup covers the state only. Keep separate copies of the CA
   and the Secret key ([Backup and recovery](setup-master.md#backup-and-recovery)).
 
 `kt upgrade` needs a version that has it on the host. From an older one, or
