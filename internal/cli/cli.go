@@ -227,14 +227,21 @@ func runNode(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "/var/lib/kontiner", "master data directory")
 	ttl := fs.Duration("ttl", time.Hour, "token validity")
+	storeOpts := etcdFlags(fs)
 	if err := fs.Parse(args[2:]); err != nil {
 		return 2
 	}
-	m, err := master.OpenAuthority(*dataDir)
+	so, err := storeOpts()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	m, err := master.OpenAdmin(*dataDir, so)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	defer m.Close()
 	token, err := m.IssueEnrollmentToken(*ttl)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

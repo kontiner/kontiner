@@ -2,9 +2,9 @@
 // is presented once by a joining worker; redeeming it lets the master issue
 // that worker its mTLS client certificate. Token secrets are stored hashed.
 //
-// The store is safe for concurrent use within a process (a mutex) and across
-// processes (an advisory file lock), and persists atomically (temp file +
-// rename), so a token stays one-time even when the CLI and API run together.
+// Tokens are in the control-plane state, one key each. Redeeming one is a
+// compare-and-swap, so it stays one-time however many masters and commands
+// write at once.
 package enroll
 
 import (
@@ -15,11 +15,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"maps"
+	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/savana-id/kontiner/internal/store"
 )
 
 var (
@@ -51,17 +52,20 @@ type Token struct {
 // ErrNotResumable means a redeemed token cannot be resumed by this caller.
 var ErrNotResumable = errors.New("enrollment token was redeemed for another node or key, or has expired")
 
-// Store is a file-backed set of enrollment tokens.
+const (
+	prefix = "jointoken/"
+	// keepExpired is how long an expired token still says that it expired.
+	keepExpired = 24 * time.Hour
+)
+
+// Store is the set of enrollment tokens in a KV.
 type Store struct {
-	path string
-	mu   sync.Mutex
-	now  func() time.Time
+	kv  store.KV
+	now func() time.Time
 }
 
-// NewStore returns a store backed by the given file (created on first write).
-func NewStore(path string) *Store {
-	return &Store{path: path, now: time.Now}
-}
+// NewStore returns the tokens in kv.
+func NewStore(kv store.KV) *Store { return &Store{kv: kv, now: time.Now} }
 
 // Issue creates a token valid for ttl and returns the one-time token string in
 // the form "id.secret" to hand to a worker, plus the stored record.
@@ -79,17 +83,29 @@ func (s *Store) Issue(ttl time.Duration) (string, Token, error) {
 		SecretHash: hashSecret(secret),
 		ExpiresAt:  s.now().Add(ttl).UTC(),
 	}
-	err = s.withLock(func() error {
-		tokens, err := s.load()
-		if err != nil {
-			return err
-		}
-		return s.save(append(tokens, tok))
-	})
-	if err != nil {
+	if err := s.prune(); err != nil {
+		return "", Token{}, err
+	}
+	if err := s.put(tok, 0); err != nil {
 		return "", Token{}, err
 	}
 	return id + "." + secret, tok, nil
+}
+
+// prune removes the tokens that expired long ago.
+func (s *Store) prune() error {
+	all, err := s.List()
+	if err != nil {
+		return err
+	}
+	for _, t := range all {
+		if s.now().Sub(t.ExpiresAt) > keepExpired {
+			if err := s.kv.Delete(prefix+t.ID, -1); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Redeem consumes the token identified by the "id.secret" string on behalf of
@@ -106,42 +122,26 @@ func (s *Store) RedeemFor(tokenString, nodeName, keyDigest string) (Token, error
 	if !ok {
 		return Token{}, errors.New("enroll: token must be in the form id.secret")
 	}
-	var result Token
-	err := s.withLock(func() error {
-		tokens, err := s.load()
-		if err != nil {
-			return err
-		}
-		for i := range tokens {
-			if tokens[i].ID != id {
-				continue
-			}
-			t := &tokens[i]
-			if t.Redeemed {
-				return ErrRedeemed
-			}
-			if s.now().After(t.ExpiresAt) {
-				return ErrExpired
-			}
-			if subtle.ConstantTimeCompare([]byte(t.SecretHash), []byte(hashSecret(secret))) != 1 {
-				return ErrBadSecret
-			}
-			t.Redeemed = true
-			t.RedeemedBy = nodeName
-			t.RedeemedAt = s.now().UTC()
-			t.KeyDigest = keyDigest
-			if err := s.save(tokens); err != nil {
-				return err
-			}
-			result = *t
-			return nil
-		}
-		return ErrNotFound
-	})
+	t, rev, err := s.get(id)
 	if err != nil {
 		return Token{}, err
 	}
-	return result, nil
+	if t.Redeemed {
+		return Token{}, ErrRedeemed
+	}
+	if s.now().After(t.ExpiresAt) {
+		return Token{}, ErrExpired
+	}
+	if !t.has(secret) {
+		return Token{}, ErrBadSecret
+	}
+	t.Redeemed, t.RedeemedBy, t.RedeemedAt, t.KeyDigest = true, nodeName, s.now().UTC(), keyDigest
+	if err := s.put(t, rev); errors.Is(err, store.ErrConflict) {
+		return Token{}, ErrRedeemed // the only change a token ever sees
+	} else if err != nil {
+		return Token{}, err
+	}
+	return t, nil
 }
 
 // Resume checks that an already redeemed token was redeemed by nodeName for
@@ -153,101 +153,87 @@ func (s *Store) Resume(tokenString, nodeName, keyDigest string) (Token, error) {
 	if !ok || keyDigest == "" {
 		return Token{}, ErrNotResumable
 	}
-	var result Token
-	err := s.withLock(func() error {
-		tokens, err := s.load()
-		if err != nil {
-			return err
-		}
-		for _, t := range tokens {
-			if t.ID != id {
-				continue
-			}
-			if subtle.ConstantTimeCompare([]byte(t.SecretHash), []byte(hashSecret(secret))) != 1 {
-				return ErrBadSecret
-			}
-			if !t.Redeemed || t.RedeemedBy != nodeName || t.KeyDigest != keyDigest || s.now().After(t.ExpiresAt) {
-				return ErrNotResumable
-			}
-			result = t
-			return nil
-		}
-		return ErrNotFound
-	})
-	return result, err
+	t, _, err := s.get(id)
+	if err != nil {
+		return Token{}, err
+	}
+	if !t.has(secret) {
+		return Token{}, ErrBadSecret
+	}
+	if !t.Redeemed || t.RedeemedBy != nodeName || t.KeyDigest != keyDigest || s.now().After(t.ExpiresAt) {
+		return Token{}, ErrNotResumable
+	}
+	return t, nil
 }
 
-// List returns all stored tokens.
+// List returns all stored tokens, by ID.
 func (s *Store) List() ([]Token, error) {
-	var out []Token
-	err := s.withLock(func() error {
-		t, err := s.load()
-		out = t
-		return err
-	})
-	return out, err
-}
-
-// withLock serializes a load-modify-save within the process and across
-// processes, so concurrent writers never corrupt the store or double-redeem.
-func (s *Store) withLock(fn func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
-	}
-	unlock, err := lockFile(s.path + ".lock")
+	items, err := s.kv.List(prefix)
 	if err != nil {
-		return err
-	}
-	defer unlock()
-	return fn()
-}
-
-func (s *Store) load() ([]Token, error) {
-	b, err := os.ReadFile(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
-	var tokens []Token
-	if err := json.Unmarshal(b, &tokens); err != nil {
-		return nil, fmt.Errorf("enroll: token store corrupt: %w", err)
+	var out []Token
+	for _, k := range slices.Sorted(maps.Keys(items)) {
+		var t Token
+		if err := json.Unmarshal(items[k].Value, &t); err != nil {
+			return nil, fmt.Errorf("enroll: %s: %w", k, err)
+		}
+		out = append(out, t)
 	}
-	return tokens, nil
+	return out, nil
 }
 
-// save writes the tokens atomically: a temp file in the same directory is
-// written and fsync-closed, then renamed over the store.
-func (s *Store) save(tokens []Token) error {
-	b, err := json.MarshalIndent(tokens, "", "  ")
+// Add stores tokens that were issued elsewhere, and leaves those alone that
+// are there already.
+func (s *Store) Add(tokens []Token) error {
+	for _, t := range tokens {
+		if err := s.put(t, 0); err != nil && !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Clear removes every token.
+func (s *Store) Clear() error {
+	items, err := s.kv.List(prefix)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".tokens-*.tmp")
+	for k := range items {
+		if err := s.kv.Delete(k, -1); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) get(id string) (Token, int64, error) {
+	it, err := s.kv.Get(prefix + id)
+	if errors.Is(err, store.ErrNotFound) {
+		return Token{}, 0, ErrNotFound
+	}
+	if err != nil {
+		return Token{}, 0, err
+	}
+	var t Token
+	if err := json.Unmarshal(it.Value, &t); err != nil {
+		return Token{}, 0, fmt.Errorf("enroll: token %s: %w", id, err)
+	}
+	return t, it.Revision, nil
+}
+
+func (s *Store) put(t Token, rev int64) error {
+	raw, err := json.Marshal(t)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(append(b, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := matchDirOwner(tmp); err != nil {
-		tmp.Close()
-		return fmt.Errorf("enroll: token store owner: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, s.path)
+	_, err = s.kv.Put(prefix+t.ID, raw, rev)
+	return err
+}
+
+func (t Token) has(secret string) bool {
+	return subtle.ConstantTimeCompare([]byte(t.SecretHash), []byte(hashSecret(secret))) == 1
 }
 
 func hashSecret(secret string) string {

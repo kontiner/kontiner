@@ -262,8 +262,8 @@ func backupRun(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	return nil
 }
 
-// backupMaster stores what a new master host needs: the state, the CA, the
-// enrollment tokens, and the key of the Secrets.
+// backupMaster stores what a new master host needs: the state, the CA, and
+// the key of the Secrets.
 func (h *backupHost) backupMaster(ctx context.Context) error {
 	dir, err := os.MkdirTemp("", "kt-backup-")
 	if err != nil {
@@ -287,7 +287,7 @@ func (h *backupHost) backupMaster(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, name := range []string{"pki", "tokens.json", "secrets.key"} {
+	for _, name := range []string{"pki", "secrets.key"} {
 		src := filepath.Join(from, name)
 		if !exists(src) {
 			continue
