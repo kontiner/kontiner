@@ -112,7 +112,14 @@ func (c *CA) IssueServer(commonName string, dnsNames []string, ips []net.IP) (ce
 
 // IssueServerAt is IssueServer with the certificate's lifetime starting at now.
 func (c *CA) IssueServerAt(commonName string, dnsNames []string, ips []net.IP, now time.Time) (certPEM, keyPEM []byte, err error) {
-	return c.issueFor(commonName, nil, dnsNames, ips, nil, x509.ExtKeyUsageServerAuth, leafValidity, now)
+	return c.issueFor(commonName, nil, dnsNames, ips, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, leafValidity, now)
+}
+
+// IssuePeerAt issues a certificate for a member of a group whose members are
+// both client and server to each other. Only a CA made for that group should
+// issue it: any certificate of the CA opens the door.
+func (c *CA) IssuePeerAt(commonName string, dnsNames []string, ips []net.IP, now time.Time) (certPEM, keyPEM []byte, err error) {
+	return c.issueFor(commonName, nil, dnsNames, ips, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, leafValidity, now)
 }
 
 // IssueClient issues a client certificate and key for a role, generated on the
@@ -146,7 +153,7 @@ func (c *CA) IssueClientFor(commonName, role string, validity time.Duration, box
 		}
 		uris = append(uris, &url.URL{Scheme: boxScheme, Host: "box", Path: "/" + b})
 	}
-	return c.issueFor(commonName, []string{role}, nil, nil, uris, x509.ExtKeyUsageClientAuth, validity, time.Now())
+	return c.issueFor(commonName, []string{role}, nil, nil, uris, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, validity, time.Now())
 }
 
 const boxScheme = "kontiner"
@@ -313,7 +320,7 @@ func (c *CA) signClient(csr *x509.CertificateRequest, cn, role string) ([]byte, 
 // set, to tolerate clock skew between hosts.
 const Backdate = time.Minute
 
-func (c *CA) issueFor(commonName string, org, dnsNames []string, ips []net.IP, uris []*url.URL, eku x509.ExtKeyUsage, validity time.Duration, now time.Time) (certPEM, keyPEM []byte, err error) {
+func (c *CA) issueFor(commonName string, org, dnsNames []string, ips []net.IP, uris []*url.URL, eku []x509.ExtKeyUsage, validity time.Duration, now time.Time) (certPEM, keyPEM []byte, err error) {
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -329,7 +336,7 @@ func (c *CA) issueFor(commonName string, org, dnsNames []string, ips []net.IP, u
 		NotBefore:    now,
 		NotAfter:     now.Add(validity),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{eku},
+		ExtKeyUsage:  eku,
 		DNSNames:     dnsNames,
 		IPAddresses:  ips,
 		URIs:         uris,
