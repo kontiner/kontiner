@@ -48,6 +48,10 @@ type Plan struct {
 	// worker: only instances of the same Box may connect to each other.
 	Boxes     map[string][]string `json:"boxes,omitempty"`
 	NodePorts []NodePort          `json:"nodePorts,omitempty"`
+	// UDPNodePorts are those of the Services with protocol udp. They are
+	// apart, like SharedUDP, because an agent that does not know UDP would
+	// open them for TCP.
+	UDPNodePorts []NodePort `json:"udpNodePorts,omitempty"`
 	// HostPorts are opened on this worker only, for the ingress controller
 	// running here: any port, and the proxy sends a PROXY protocol header
 	// so the controller sees the client's address.
@@ -58,14 +62,16 @@ type Plan struct {
 	// Shared are the Services other Boxes may reach: a second exception
 	// to Box isolation, at SERVICE.BOX on the Service's target port.
 	Shared []SharedService `json:"shared,omitempty"`
+	// SharedUDP are the shared Services with protocol udp.
+	SharedUDP []SharedService `json:"sharedUDP,omitempty"`
 }
 
 // AllBoxes in SharedService.Clients shares a Service with every Box.
 const AllBoxes = "*"
 
 // SharedService is a Service its Box shares with other Boxes. Instances
-// of the client Boxes resolve SERVICE.BOX to Ready and may open TCP
-// connections to Port of Addresses; nothing else of the Box opens up.
+// of the client Boxes resolve SERVICE.BOX to Ready and may open connections
+// to Port of Addresses, over TCP or, in SharedUDP, over UDP; nothing else of the Box opens up.
 type SharedService struct {
 	Box     string `json:"box"`
 	Service string `json:"service"`
@@ -77,6 +83,8 @@ type SharedService struct {
 	// ones, which the name resolves to.
 	Addresses []string `json:"addresses"`
 	Ready     []string `json:"ready"`
+
+	udp bool // from SharedUDP
 }
 
 // Name is the internal name of the shared Service: SERVICE.BOX.
@@ -162,7 +170,7 @@ func (p Plan) Validate() error {
 			}
 		}
 	}
-	for _, np := range p.NodePorts {
+	for _, np := range slices.Concat(p.NodePorts, p.UDPNodePorts) {
 		if np.Port < NodePortMin || np.Port > NodePortMax {
 			return fmt.Errorf("nodePort %d of %s/%s is outside %d-%d", np.Port, np.Box, np.Service, NodePortMin, NodePortMax)
 		}
@@ -197,7 +205,7 @@ func (p Plan) Validate() error {
 			}
 		}
 	}
-	for _, sh := range p.Shared {
+	for _, sh := range slices.Concat(p.Shared, p.SharedUDP) {
 		at := "shared service " + sh.Name()
 		if !nameRE.MatchString(sh.Name()) {
 			return fmt.Errorf("%s is not SERVICE.BOX", at)

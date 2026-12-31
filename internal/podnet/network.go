@@ -26,6 +26,7 @@ type Network struct {
 	ipam   *IPAM
 	dns    *DNS
 	proxy  *Proxy
+	udp    *UDPProxy
 	log    io.Writer
 	ctx    context.Context
 
@@ -94,12 +95,13 @@ func New(ctx context.Context, o Options) (*Network, error) {
 		o.ListenDNS = func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) }
 	}
 	n := &Network{runner: o.Runner, hook: o.HookBinary, ipam: ipam, dns: &DNS{Upstreams: o.Upstreams},
-		proxy: &Proxy{Dial: o.Dial, Log: o.Log}, log: o.Log, ctx: ctx, listenDNS: o.ListenDNS,
+		proxy: &Proxy{Dial: o.Dial, Log: o.Log}, udp: &UDPProxy{Log: o.Log}, log: o.Log, ctx: ctx, listenDNS: o.ListenDNS,
 		local: map[string]member{}, detached: map[netip.Addr]string{},
 		portMode: o.NodePortMode, ipForward: ipForward, readFile: readHostFile}
 	go func() {
 		<-ctx.Done()
 		n.proxy.Close()
+		n.udp.Close()
 	}()
 	go n.watchRoutes(routeCheckEvery)
 	if n.portMode == NodePortAuto {
@@ -215,7 +217,7 @@ func (n *Network) Apply(ctx context.Context, p Plan) error {
 		}()
 	}
 	// The listeners first: they take what the kernel does not forward.
-	proxyErr := n.proxy.Sync(ports)
+	proxyErr := errors.Join(n.proxy.Sync(ports), n.udp.Sync(p.UDPNodePorts))
 	return errors.Join(hostErr, proxyErr, n.syncForwardLocked(ctx))
 }
 
@@ -284,10 +286,11 @@ func (n *Network) effectiveViewLocked() (boxes map[string][]string, ingress *Ing
 			ingress = cp
 		}
 	}
-	if len(n.plan.Shared) > 0 {
-		shared = make([]SharedService, len(n.plan.Shared))
-		for i, sh := range n.plan.Shared {
+	if all := slices.Concat(n.plan.Shared, n.plan.SharedUDP); len(all) > 0 {
+		shared = make([]SharedService, len(all))
+		for i, sh := range all {
 			cp := sh
+			cp.udp = i >= len(n.plan.Shared)
 			cp.Addresses = nil
 			cp.Ready = nil
 			for _, ip := range sh.Addresses {

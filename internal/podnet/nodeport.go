@@ -190,17 +190,13 @@ func ProxyHeader(src, dst net.Addr) string {
 // the agent runs as root): the firewall lets such connections reach
 // instances from the host.
 func MarkedDial(ctx context.Context, addr string) (net.Conn, error) {
-	d := net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
-		var serr error
-		if err := rc.Control(func(fd uintptr) {
-			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_MARK, ProxyMark)
-		}); err != nil {
-			return err
-		}
-		return serr
-	}}
+	d := net.Dialer{Control: markSocket}
 	return d.DialContext(ctx, "tcp", addr)
 }
+
+var markSocket = controlSocket(func(fd int) error {
+	return syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_MARK, ProxyMark)
+})
 
 func (p *Proxy) logf(format string, args ...any) {
 	if p.Log != nil {

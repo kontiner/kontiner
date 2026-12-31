@@ -125,14 +125,20 @@ func Ruleset(f Firewall) string {
 			sameBox.WriteString("\t\tip saddr . tcp sport @ingress_dst ip daddr @ingress_src ct state established,related ct direction reply accept\n")
 		}
 	}
-	open, pairs := sharedAccess(f)
-	if len(open) > 0 {
-		fmt.Fprintf(&sets, "\tset shared_open {\n\t\ttype ipv4_addr . inet_service\n\t\tcomment \"services shared with every box\"\n\t\telements = { %s }\n\t}\n", strings.Join(open, ", "))
-		fmt.Fprintf(&sameBox, "\t\tip saddr %[1]s ip daddr . tcp dport @shared_open accept\n\t\tip saddr . tcp sport @shared_open ip daddr %[1]s ct state established,related ct direction reply accept\n", f.ClusterCIDR)
-	}
-	if len(pairs) > 0 {
-		fmt.Fprintf(&sets, "\tset shared_pairs {\n\t\ttype ipv4_addr . ipv4_addr . inet_service\n\t\tcomment \"client . shared service\"\n\t\telements = { %s }\n\t}\n", strings.Join(pairs, ", "))
-		sameBox.WriteString("\t\tip saddr . ip daddr . tcp dport @shared_pairs accept\n\t\tip daddr . ip saddr . tcp sport @shared_pairs ct state established,related ct direction reply accept\n")
+	for _, proto := range []string{"tcp", "udp"} {
+		suffix := ""
+		if proto == "udp" {
+			suffix = "_udp"
+		}
+		open, pairs := sharedAccess(f, proto == "udp")
+		if len(open) > 0 {
+			fmt.Fprintf(&sets, "\tset shared_open%s {\n\t\ttype ipv4_addr . inet_service\n\t\tcomment \"services shared with every box\"\n\t\telements = { %s }\n\t}\n", suffix, strings.Join(open, ", "))
+			fmt.Fprintf(&sameBox, "\t\tip saddr %[1]s ip daddr . %[2]s dport @shared_open%[3]s accept\n\t\tip saddr . %[2]s sport @shared_open%[3]s ip daddr %[1]s ct state established,related ct direction reply accept\n", f.ClusterCIDR, proto, suffix)
+		}
+		if len(pairs) > 0 {
+			fmt.Fprintf(&sets, "\tset shared_pairs%s {\n\t\ttype ipv4_addr . ipv4_addr . inet_service\n\t\tcomment \"client . shared service\"\n\t\telements = { %s }\n\t}\n", suffix, strings.Join(pairs, ", "))
+			fmt.Fprintf(&sameBox, "\t\tip saddr . ip daddr . %[1]s dport @shared_pairs%[2]s accept\n\t\tip daddr . ip saddr . %[1]s sport @shared_pairs%[2]s ct state established,related ct direction reply accept\n", proto, suffix)
+		}
 	}
 	elements := ""
 	if len(peers) > 0 {
@@ -186,13 +192,14 @@ table bridge kontiner {
 `, c, f.Subnet, ProxyMark, elements, sets.String(), sameBox.String(), Tunnel, kernel, Bridge)
 }
 
-// sharedAccess lists the firewall elements of the shared Services: open
+// sharedAccess lists the firewall elements of the shared Services with
+// protocol udp, or of the others: open
 // holds "IP . port" of Services shared with every Box, pairs holds
 // "client . IP . port" for those shared with some Boxes, a client being
 // any instance of an allowed Box (as f.Boxes knows them).
-func sharedAccess(f Firewall) (open, pairs []string) {
+func sharedAccess(f Firewall, udp bool) (open, pairs []string) {
 	for _, sh := range f.Shared {
-		if sh.Port < 1 || sh.Port > 65535 {
+		if sh.udp != udp || sh.Port < 1 || sh.Port > 65535 {
 			continue
 		}
 		var dst []string

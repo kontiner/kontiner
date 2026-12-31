@@ -9,6 +9,7 @@ Instance networking: one subnet per worker, a bridge plus veth per instance, rou
 - `plan.go` — desired network plan
 - `host.go` — host routes and firewall
 - `nodeport.go` — NodePort proxy
+- `udpproxy.go` — NodePort proxy for UDP
 - `dns.go` — Box DNS server
 
 ## Test
