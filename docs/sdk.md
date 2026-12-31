@@ -279,7 +279,7 @@ code, err := s.Wait()
 
 `Volume.Usage` has what a volume uses and its own limit, where the worker's Btrfs has quotas on ([Volumes](deploy-box.md#1-volumes)). It is `nil` when that is not known. `Unlimited` says that the volume has no limit of its own; the free space of its node still ends it, which is `Node.FreeDiskBytes`.
 
-`CreateVolume` asks a node to create an empty volume, before a Box uses it. It returns at once: `ListVolumes` shows `Creating` until the node has reported it. The master does not look at whether the node is up or has room, and a volume has no size ([Volumes](deploy-box.md#1-volumes)).
+`CreateVolume` asks a node to create an empty volume, before a Box uses it. It returns at once: `ListVolumes` shows `Creating` until the node has reported it. The master does not look at whether the node is up or has room. The volume has no size until a Box gives it one, which `Volume.SizeBytes` then has ([Volumes](deploy-box.md#1-volumes)).
 
 The master's optional public listener serves only `ListBoxes` and `ListNodes` of these.
 

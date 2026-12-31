@@ -17,14 +17,24 @@ kt get vol      # STATUS "Creating on worker-a", then "Ready"
 
 The same name on another node is rejected (409).
 
-Kontiner sets no size limit on a volume: it can grow until the node's disk is full. To see what each volume uses, or to limit one, turn on Btrfs quotas on the worker. Kontiner does not do this itself, because quotas make snapshots slower:
+### Limit the size of a volume
 
-```sh
-sudo btrfs quota enable /var/lib/kontiner
-sudo btrfs qgroup limit 20G /var/lib/kontiner/volumes/notes-data/data   # "none" removes it
+Without a size, a volume can grow until the node's disk is full. Give it one where the Box lists it:
+
+```yaml
+spec:
+  members:
+    - { kind: Volume, name: notes-data, size: 10Gi }
 ```
 
-The worker then reports both to the master (`usage` in `GET /api/v1/volumes`), as of the last Btrfs commit, up to about 30 seconds ago. A write over the limit fails with "Disk quota exceeded". The limit belongs to this copy: after a move, set it again on the new node.
+- **A full volume refuses writes.** The application gets "Disk quota exceeded", and reads go on. Some applications, such as databases, can stop on this. `kt describe box` warns from 85%, and `kt get vol` shows the size and the use.
+- **It can only grow.** An apply with a smaller size is refused. A rollback, or a manifest without a size, keeps the size. `size: none` removes it.
+- **Nothing restarts.** The worker applies a new size within seconds, and the size moves with the volume to another node.
+- **What counts** is all data that the volume refers to. Btrfs keeps a whole extent while a part of it is in use, so files with random writes, such as a database, can count for more than their size.
+- **It needs Btrfs quotas,** which make snapshots slower: about 9 times in our test, with writes that waited up to 3 seconds. So the worker turns them on only when the first volume or instance on it gets a limit. It never turns them off.
+- **Where it cannot be applied,** on a worker that is older or not on Btrfs, the volume has no limit, and `kt describe box` says so.
+
+The use is as of the last Btrfs commit, up to about 30 seconds ago (`usage` in `GET /api/v1/volumes`). To see it without setting a size, run `sudo btrfs quota enable /var/lib/kontiner` on the worker. A limit that you set by hand with `btrfs qgroup limit` stays until the volume gets a size, but it does not move with the volume.
 
 ## Run an image without a manifest
 
@@ -367,10 +377,10 @@ After the same 30 seconds, the master replaces the instances without volumes on 
 
 ### Limit a whole Box
 
-An operator can limit the CPU and memory that a Box may ask for:
+An operator can limit the CPU, memory, and storage that a Box may ask for:
 
 ```sh
-kt box limit shop --cpu 4 --memory 8Gi
+kt box limit shop --cpu 4 --memory 8Gi --storage 50Gi
 kt box limit shop                # show the limits, and what the Box needs
 kt box limit shop --cpu none     # remove one
 ```
@@ -381,7 +391,11 @@ kt box limit shop --cpu none     # remove one
 - **Setting a limit changes nothing that runs.** A limit below what the Box needs is refused.
 - **CPU limit by default.** In a Box with a CPU limit, a workload that sets none gets its request as its limit, once its manifest changes. Until then nothing slows it down, and `kt box limit` names it. Memory always has a limit: the request, unless `limits.memory` is set.
 
-Storage does not have such a limit yet.
+With a limit on storage:
+
+- **What counts:** the size of each volume, and what each instance may write outside its volumes, times the largest number of replicas.
+- **Files outside volumes** are limited to 1 GiB for each instance, on top of its image. Set `resources.limits.storage` in the workload for another value; this also works in a Box without a limit. A workload that runs already gets the default once its manifest changes, and `kt box limit` names it until then. On a worker that is older or not on Btrfs, these files are not limited; the worker writes that to its log.
+- **A volume without a size gets one.** The worker measures it first, which can take a while. Its size becomes what it holds and a fifth more, at least 1 GiB. If the volumes then need more than the limit, the limit is refused, and the message names their sizes.
 
 ## 4. Check the status
 
