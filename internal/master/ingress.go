@@ -360,7 +360,7 @@ func (m *Master) IngressTLS(routes []IngressRoute) ([]TLSPair, []string) {
 	hosts := map[ref][]string{}
 	var refs []ref
 	for _, r := range routes {
-		if r.TLSRef == "" || !manifest.ValidName(r.TLSRef) {
+		if r.TLSRef == wildcardRef || r.TLSRef == "" || !manifest.ValidName(r.TLSRef) {
 			continue
 		}
 		k := ref{r.Box, r.TLSRef}
@@ -382,6 +382,15 @@ func (m *Master) IngressTLS(routes []IngressRoute) ([]TLSPair, []string) {
 			continue
 		}
 		seen[r.Host] = true
+		if r.TLSRef == wildcardRef {
+			pair, err := m.wildcardPair(r.Host)
+			if err != nil {
+				notes = append(notes, fmt.Sprintf("%s: wildcard: %v", r.Host, err))
+			} else {
+				out = append(out, pair)
+			}
+			continue
+		}
 		if !manifest.ValidName(r.TLSRef) {
 			notes = append(notes, fmt.Sprintf("%s/%s: tlsRef %q is not a Secret name", r.Box, r.Ingress, r.TLSRef))
 			continue

@@ -122,6 +122,9 @@ type Shipper struct {
 	mu      sync.Mutex
 	pending []pendingEntry
 	dropped int
+	offsets map[int64]time.Duration
+	recent  []int64
+	cursor  int
 }
 
 type pendingEntry struct {
@@ -152,6 +155,30 @@ func (s *Shipper) Enqueue(l Labels, e Entry) error {
 		s.pending = s.pending[1:] // drop oldest; still in the local buffer
 		s.dropped++
 	}
+	// Keep millisecond log lines ordered across flushes. Assign once so
+	// retries send identical timestamps.
+	ms := e.TS.UnixMilli()
+	base := e.TS.Truncate(time.Millisecond)
+	offset := e.TS.Sub(base)
+	if prev, ok := s.offsets[ms]; ok {
+		offset = max(offset, prev+time.Nanosecond)
+		e.TS = base.Add(offset)
+	} else {
+		// Interleaved readers may return to an earlier millisecond. Keep
+		// a bounded window even when a worker runs for months.
+		const window = 4096
+		if s.offsets == nil {
+			s.offsets = make(map[int64]time.Duration)
+		}
+		if len(s.recent) < window {
+			s.recent = append(s.recent, ms)
+		} else {
+			delete(s.offsets, s.recent[s.cursor])
+			s.recent[s.cursor] = ms
+			s.cursor = (s.cursor + 1) % window
+		}
+	}
+	s.offsets[ms] = offset
 	s.pending = append(s.pending, pendingEntry{key: l.streamKey(), labels: l.StreamLabels(), meta: l.Metadata(), entry: e})
 	return nil
 }

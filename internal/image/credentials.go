@@ -212,3 +212,17 @@ func CredentialsFrom(ctx context.Context) StaticKeychain {
 	kc, _ := ctx.Value(credentialsKey{}).(StaticKeychain)
 	return kc
 }
+
+type tenantBoxKey struct{}
+
+// ForTenantBox confines a pull to the credentials of box, which belongs to a
+// tenant, or to anonymous access, including on a cache hit.
+func ForTenantBox(ctx context.Context, box string) context.Context {
+	return context.WithValue(ctx, tenantBoxKey{}, box)
+}
+
+// tenantBox is the Box of ForTenantBox, or "".
+func tenantBox(ctx context.Context) string {
+	box, _ := ctx.Value(tenantBoxKey{}).(string)
+	return box
+}

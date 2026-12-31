@@ -262,6 +262,17 @@ func TestNetworkPlanIngress(t *testing.T) {
 	if len(pb.HostPorts) != 0 || pb.Ingress == nil || len(pb.Ingress.Backends) != 2 {
 		t.Errorf("b runs no Traefik: no host ports, but the same access: %+v %+v", pb.HostPorts, pb.Ingress)
 	}
+	// Tenants reach port 443 of a, so b must know that it serves HTTPS.
+	if len(pb.Peers) != 1 || !pb.Peers[0].Entrance || len(pa.Peers) != 1 || pa.Peers[0].Entrance {
+		t.Errorf("entrances: a sees %+v, b sees %+v", pa.Peers, pb.Peers)
+	}
+	// Not if Traefik has another port for HTTPS.
+	if op := l.until(l.applyDoc(strings.Replace(ingressBox, "hostPort: 443", "hostPort: 8443", 1)).ID, nil); op.Phase != operation.Succeeded {
+		t.Fatalf("apply traefik on 8443: %s %s", op.Phase, op.Reason)
+	}
+	if pb, _ = l.m.NetworkPlan("b"); len(pb.Peers) != 1 || pb.Peers[0].Entrance {
+		t.Errorf("no HTTPS on 443, but b sees %+v", pb.Peers)
+	}
 }
 
 func TestIngressTLS(t *testing.T) {

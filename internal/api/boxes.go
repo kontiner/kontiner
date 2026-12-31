@@ -55,6 +55,12 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, id Identity) {
 		writeErr(w, http.StatusBadRequest, CodeInvalid, "read manifest: "+err.Error())
 		return
 	}
+	if id.Tenant != "" {
+		if err := scopeManifest(id.Tenant, b); err != nil {
+			writeErr(w, http.StatusBadRequest, CodeInvalid, err.Error())
+			return
+		}
+	}
 	if !id.MayUseBox(b.Box) {
 		forbiddenBox(w, id, b.Box)
 		return
@@ -351,6 +357,9 @@ func (s *Server) abort(w http.ResponseWriter, r *http.Request, id Identity) {
 // operators see all, deployers only Box applies.
 func (s *Server) visibleOperation(w http.ResponseWriter, r *http.Request, id Identity) (operation.Operation, bool) {
 	op, err := s.M.Operations.Get(r.PathValue("id"))
+	if err == nil && id.Tenant != "" && (!strings.HasPrefix(op.Target, "box/") || !id.MayUseBox(strings.TrimPrefix(op.Target, "box/"))) {
+		err = store.ErrNotFound
+	}
 	if err == nil && id.Role == ca.RoleDeployer &&
 		(op.Type != master.OpApplyBox || !id.MayUseBox(strings.TrimPrefix(op.Target, "box/"))) {
 		err = store.ErrNotFound // do not reveal other operations

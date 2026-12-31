@@ -130,7 +130,7 @@ func (h *harness) executor(img image.Fetcher) *Executor {
 	vols := h.vols
 	e := New(Config{
 		Dir: filepath.Join(h.dir, "instances"), Runtime: h.runc,
-		Puller:   image.Puller{Fetcher: img, Cache: h.cache},
+		Puller:   image.Puller{Resolver: testResolver{}, Fetcher: img, Cache: h.cache},
 		RootFS:   image.RootFS{Cache: h.cache, Snapshotter: image.CopySnapshotter{}},
 		Platform: image.Platform{OS: "linux", Arch: "amd64"}, Volumes: &vols, Node: "w1",
 		StopGrace: 300 * time.Millisecond, ProbeInterval: 20 * time.Millisecond,
@@ -887,4 +887,10 @@ func TestProcessArgs(t *testing.T) {
 			t.Errorf("command %q args %q: %q, want %q", c.command, c.args, got, c.want)
 		}
 	}
+}
+
+type testResolver struct{}
+
+func (testResolver) Resolve(_ context.Context, ref image.Reference, _ image.Platform) (image.Digest, error) {
+	return ref.Digest, nil
 }

@@ -3,6 +3,7 @@ package master
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"sort"
@@ -73,6 +74,36 @@ func (m *Master) NodeSubnet(node string) (string, error) {
 	}
 }
 
+// SetPlatform names the addresses of the platform itself, which tenants reach
+// only on port 443: extra, from the operator, and those of the masters. It
+// returns them. A name that is not an IPv4 address is left out: instances have
+// no IPv6, and what a DNS name stands for can change.
+func (m *Master) SetPlatform(extra []string, masters []Address) []string {
+	out := []string{}
+	for _, a := range extra {
+		if p, err := podnet.ParsePlatform(a); err == nil {
+			out = append(out, p.String())
+		}
+	}
+	for _, a := range masters {
+		hosts := slices.Clone(a.Hosts)
+		for _, hostport := range []string{a.API, a.Public} {
+			if h, _, err := net.SplitHostPort(hostport); err == nil {
+				hosts = append(hosts, h)
+			}
+		}
+		for _, h := range hosts {
+			if ip, err := netip.ParseAddr(h); err == nil && ip.Unmap().Is4() {
+				out = append(out, netip.PrefixFrom(ip.Unmap(), 32).String())
+			}
+		}
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	m.platform.Store(&out)
+	return out
+}
+
 // NetworkPlan is what node needs to wire its instances.
 func (m *Master) NetworkPlan(node string) (podnet.Plan, error) {
 	subnet, err := m.NodeSubnet(node)
@@ -80,6 +111,9 @@ func (m *Master) NetworkPlan(node string) (podnet.Plan, error) {
 		return podnet.Plan{}, err
 	}
 	p := podnet.Plan{ClusterCIDR: m.ClusterCIDR(), Subnet: subnet, Names: map[string][]string{}, Boxes: map[string][]string{}}
+	if a := m.platform.Load(); a != nil {
+		p.Platform = *a
+	}
 	subnets, err := m.KV.List("netsubnet/")
 	if err != nil {
 		return p, err
@@ -187,15 +221,15 @@ func sharedServices(s snapshot, udp bool) []podnet.SharedService {
 }
 
 // ingressPlan adds the ingress controller's part of node's plan: its
-// HostPorts, on the workers that run it, and its way through the firewall
-// to the Ingress backends, on every worker.
+// HostPorts, on the workers that run it, which other workers these are, and
+// its way through the firewall to the Ingress backends, on every worker.
 func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 	i := slices.IndexFunc(s.boxes, func(r BoxRecord) bool { return r.Name == IngressBox })
 	if i < 0 {
 		return nil
 	}
 	rec := s.boxes[i]
-	here := false
+	running := map[string]bool{} // nodes that open the HostPorts
 	var sources []string
 	for _, a := range s.all {
 		if a.Box != IngressBox || a.Workload != IngressWorkload {
@@ -204,9 +238,18 @@ func (m *Master) ingressPlan(p *podnet.Plan, node string, s snapshot) error {
 		if ip := runningIP(a, s.nodes); ip != "" {
 			sources = append(sources, ip)
 		}
-		here = here || (a.Node == node && !a.Stop)
+		if !a.Stop {
+			running[a.Node] = true
+		}
 	}
-	if here {
+	if slices.ContainsFunc(rec.Bundle.Services, func(sv manifest.Named[manifest.ServiceSpec]) bool {
+		return sv.Spec.Type == manifest.ServiceTypeHostPort && sv.Spec.HostPort == podnet.EntrancePort
+	}) {
+		for i := range p.Peers {
+			p.Peers[i].Entrance = running[p.Peers[i].Node]
+		}
+	}
+	if running[node] {
 		// Only the instance of this node: with that one down, the port must
 		// not lead to another node, so that whoever checks it notices.
 		local := s

@@ -1,6 +1,9 @@
 package image
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -160,4 +163,37 @@ func (c Cache) List() ([]Digest, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
 	return out, nil
+}
+
+// allowedDir, inside an image's directory, records which Boxes of tenants the
+// registry has let read the image, and from which repository. It goes with the
+// image.
+const allowedDir = ".allowed"
+
+func (c Cache) allowedPath(d Digest, box string, ref Reference) string {
+	sum := sha256.Sum256([]byte(box + "\x00" + ref.Name()))
+	return filepath.Join(c.Dir(d), allowedDir, hex.EncodeToString(sum[:]))
+}
+
+func (c Cache) allowed(d Digest, box string, ref Reference) bool {
+	_, err := os.Stat(c.allowedPath(d, box, ref))
+	return err == nil
+}
+
+// allow records an access that the registry granted. Without the record the
+// image needs the registry at the next start, so a failure is no error now.
+func (c Cache) allow(d Digest, box string, ref Reference) {
+	if box == "" {
+		return
+	}
+	path := c.allowedPath(d, box, ref)
+	_ = os.Mkdir(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, nil, 0o600)
+}
+
+func (c Cache) disallow(d Digest, box string, ref Reference) error {
+	if err := os.Remove(c.allowedPath(d, box, ref)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

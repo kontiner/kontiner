@@ -1,5 +1,7 @@
 # Go SDK
 
+See [tenant access and quotas](tenants.md) for the experimental scoped client.
+
 The `github.com/savana-id/kontiner/sdk` package is the public Go client for the Kontiner API. Other modules can import it, and it depends only on the Go standard library.
 
 ## API version

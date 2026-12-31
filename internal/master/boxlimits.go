@@ -15,6 +15,7 @@ import (
 	"github.com/savana-id/kontiner/internal/manifest"
 	"github.com/savana-id/kontiner/internal/quantity"
 	"github.com/savana-id/kontiner/internal/store"
+	"github.com/savana-id/kontiner/internal/tenant"
 )
 
 // BoxLimits is the most CPU, memory and storage that a Box may ask for. It is stored
@@ -160,6 +161,19 @@ func (m *Master) SetBoxLimits(box string, ch BoxLimitsChange, caller string, now
 	}
 	if ch.Storage != nil {
 		l.Storage = *ch.Storage
+	}
+	if t := tenant.Owner(box); t != tenant.Default {
+		st, e := m.tenantStatus(t, nil, nil)
+		if e != nil {
+			return BoxLimitsStatus{}, e
+		}
+		cpu, _ := quantity.ParseCPUMillis(l.CPU)
+		mem, _ := quantity.ParseMemoryBytes(l.Memory)
+		disk, _ := quantity.ParseMemoryBytes(l.Storage)
+		q := st.Quota
+		if q.CPUMillis > 0 && cpu > q.CPUMillis || q.MemBytes > 0 && mem > q.MemBytes || q.StorageBytes > 0 && disk > q.StorageBytes {
+			return BoxLimitsStatus{}, fmt.Errorf("%w: exceeds tenant quota", ErrBoxLimit)
+		}
 	}
 	rec, _, err := m.getBox(box)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {

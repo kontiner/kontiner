@@ -166,3 +166,44 @@ func TestRenderRefuses(t *testing.T) {
 		t.Errorf("inconsistent: %v", err)
 	}
 }
+
+func TestBoxLabels(t *testing.T) {
+	b, err := Parse(strings.NewReader(strings.Replace(everything, "  members:", "  labels: {project: shop, environment: prod}\n  members:", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := Render(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(strings.NewReader(string(data)))
+	if err != nil || got.Labels["environment"] != "prod" || got.Labels["project"] != "shop" {
+		t.Fatal(err)
+	}
+	b.Labels[""] = "bad"
+	if Validate(b) == nil {
+		t.Fatal("accepted empty key")
+	}
+}
+
+func TestTenantGuideManifest(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/tenants.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sample, ok := strings.Cut(string(doc), "```yaml\n")
+	if !ok {
+		t.Fatal("missing manifest")
+	}
+	sample, _, _ = strings.Cut(sample, "```")
+	b, err := Parse(strings.NewReader(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.CronJobs) != 1 || !b.CronJobs[0].Spec.RunOnce {
+		t.Fatal("missing one-shot job")
+	}
+	if _, err := Render(b); err != nil {
+		t.Fatal(err)
+	}
+}

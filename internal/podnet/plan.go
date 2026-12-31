@@ -12,6 +12,7 @@ package podnet
 
 import (
 	"fmt"
+	"github.com/savana-id/kontiner/internal/tenant"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -64,6 +65,24 @@ type Plan struct {
 	Shared []SharedService `json:"shared,omitempty"`
 	// SharedUDP are the shared Services with protocol udp.
 	SharedUDP []SharedService `json:"sharedUDP,omitempty"`
+	// Platform are IPv4 addresses or networks of the platform itself: the
+	// masters, and what the operator added. Tenants reach only port 443 there.
+	Platform []string `json:"platform,omitempty"`
+}
+
+// ParsePlatform reads an entry of Plan.Platform.
+func ParsePlatform(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		var a netip.Addr
+		if a, err = netip.ParseAddr(s); err == nil {
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+	}
+	if err != nil || !p.Addr().Is4() || p != p.Masked() {
+		return netip.Prefix{}, fmt.Errorf("%q is not an IPv4 address or network, such as 203.0.113.10 or 203.0.113.0/28", s)
+	}
+	return p, nil
 }
 
 // AllBoxes in SharedService.Clients shares a Service with every Box.
@@ -93,7 +112,7 @@ func (s SharedService) Name() string { return Name(s.Service, s.Box) }
 // Allows reports whether instances of box may use the Service. Its own
 // Box always may.
 func (s SharedService) Allows(box string) bool {
-	return box != "" && (box == s.Box || slices.Contains(s.Clients, AllBoxes) || slices.Contains(s.Clients, box))
+	return box != "" && tenant.Owner(box) == tenant.Owner(s.Box) && (box == s.Box || slices.Contains(s.Clients, AllBoxes) || slices.Contains(s.Clients, box))
 }
 
 // IngressAccess is the one exception to Box isolation: Sources (the
@@ -109,7 +128,13 @@ type Peer struct {
 	Node    string `json:"node"`
 	Address string `json:"address"`
 	Subnet  string `json:"subnet"`
+	// Entrance is set if the ingress controller runs there with HTTPS on
+	// EntrancePort: tenants reach that port, for the hostnames it serves.
+	Entrance bool `json:"entrance,omitempty"`
 }
+
+// EntrancePort is where the ingress controller serves HTTPS to tenants.
+const EntrancePort = 443
 
 // NodePort is a Service opened on every worker's address (or, as a host
 // port, on one worker).
@@ -148,6 +173,11 @@ func (p Plan) Validate() error {
 		}
 		if a, err := netip.ParseAddr(peer.Address); err != nil || !a.Is4() || cluster.Contains(a) {
 			return fmt.Errorf("peer %s address %q: want an IPv4 host address outside %s", peer.Node, peer.Address, p.ClusterCIDR)
+		}
+	}
+	for _, a := range p.Platform {
+		if _, err := ParsePlatform(a); err != nil {
+			return fmt.Errorf("platform address: %w", err)
 		}
 	}
 	for name, ips := range p.Names {
@@ -242,6 +272,9 @@ func Gateway(subnet netip.Prefix) netip.Addr { return subnet.Masked().Addr().Nex
 // firewall); names and NodePorts are applied without touching it.
 func (p Plan) hostKey() string {
 	peers := append([]Peer(nil), p.Peers...)
+	for i := range peers {
+		peers[i].Entrance = false // only the firewall needs it
+	}
 	sort.Slice(peers, func(i, j int) bool { return peers[i].Subnet < peers[j].Subnet })
 	return fmt.Sprintf("%s|%s|%v", p.ClusterCIDR, p.Subnet, peers)
 }

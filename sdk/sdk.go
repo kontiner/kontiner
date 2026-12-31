@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -78,6 +79,7 @@ func ConfigFromFiles(server, caFile, certFile, keyFile string) (Config, error) {
 
 // Client calls the Kontiner API. It is safe for concurrent use.
 type Client struct {
+	tenant  string
 	base    string
 	http    *http.Client
 	retries int
@@ -198,6 +200,13 @@ func (c *Client) do(ctx context.Context, method, path string, header http.Header
 }
 
 func (c *Client) once(ctx context.Context, method, path string, header http.Header, body []byte, out any) error {
+	if c.tenant != "" {
+		const root = "/api/" + APIVersion + "/"
+		if !strings.HasPrefix(path, root) {
+			return ErrInvalid
+		}
+		path = root + "tenants/" + c.tenant + "/" + strings.TrimPrefix(path, root)
+	}
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)

@@ -1,6 +1,6 @@
 # Kontiner Portal
 
-[Kontiner Portal](https://github.com/savana-id/kontiner-portal) is an optional web interface for one cluster. It runs as the system Box `portal` (operators only), on `master-worker-node` if the cluster has one, and is served over HTTPS through Traefik.
+[Kontiner Portal](https://github.com/savana-id/kontiner-portal) is an optional web interface for operators of one cluster. It runs as the system Box `portal` (operators only), on `master-worker-node` if the cluster has one, and is served over HTTPS through Traefik.
 
 ## Install
 

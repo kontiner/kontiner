@@ -25,6 +25,7 @@ import (
 	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/master"
 	"github.com/savana-id/kontiner/internal/masters"
+	"github.com/savana-id/kontiner/internal/podnet"
 	"github.com/savana-id/kontiner/internal/store"
 )
 
@@ -41,6 +42,7 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 	hosts := fs.String("advertise", "", "comma-separated DNS names and IPs workers use to reach the API (required)")
 	publicListen := fs.String("public-listen", "", "also serve operators and CI outside the private network on this address (off by default; see docs/setup-master.md)")
 	publicAddr := fs.String("public-address", "", "with --public-listen: the master's public IPv4 or IPv6 address, as clients dial it (no DNS name)")
+	platformAddrs := fs.String("platform-addresses", "", "comma-separated IPv4 addresses or networks of the platform, such as its registry and databases: applications of tenants reach only port 443 there, as on the masters")
 	publicMaxLife := fs.Duration("public-max-cert-lifetime", api.DefaultPublicMaxCertLifetime, "with --public-listen: refuse client certificates valid for longer than this")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -72,6 +74,17 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 	if len(names) == 0 {
 		fmt.Fprintln(stderr, "--advertise is required, e.g. --advertise kontiner.lab.example,10.0.0.5")
 		return 2
+	}
+	var platform []string
+	for _, a := range strings.Split(*platformAddrs, ",") {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		if _, err := podnet.ParsePlatform(a); err != nil {
+			fmt.Fprintln(stderr, "--platform-addresses:", err)
+			return 2
+		}
+		platform = append(platform, a)
 	}
 	so, err := storeOpts()
 	if err != nil {
@@ -154,12 +167,14 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 	var all atomic.Pointer[[]master.Address]
 	all.Store(&[]master.Address{})
 	var certDue, publicCertDue atomic.Bool
+	m.SetPlatform(platform, []master.Address{self})
 	first := make(chan struct{})
 	go func() {
 		once := sync.OnceFunc(func() { close(first) })
 		defer once()
 		m.WatchAddresses(ctx, 3*time.Second, func(as []master.Address) {
 			all.Store(&as)
+			m.SetPlatform(platform, append([]master.Address{self}, as...))
 			certDue.Store(true)
 			publicCertDue.Store(true)
 			once()
@@ -302,7 +317,8 @@ func runMasterUserIssue(verb string, args []string, usage string, stdout, stderr
 	fs := flag.NewFlagSet("kt master user "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data-dir", "/var/lib/kontiner", "master data directory")
-	role := fs.String("role", "operator", "operator (people), deployer (CI: apply and its own operations), or monitoring (Prometheus: metrics only)")
+	tenantName := fs.String("tenant", "", "tenant for tenant-admin or tenant-deployer")
+	role := fs.String("role", "operator", "operator, deployer, monitoring, platform, tenant-admin or tenant-deployer")
 	out := fs.String("out", "", "directory to write client.crt, client.key, ca.crt (created, mode 0700)")
 	validFor := fs.Duration("valid-for", 0, "certificate lifetime (default: 720h for deployer, 8760h otherwise; 1h-8760h; the public listener accepts at most 720h)")
 	storeOpts := etcdFlags(fs)
@@ -316,10 +332,20 @@ func runMasterUserIssue(verb string, args []string, usage string, stdout, stderr
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	roles := map[string]string{"operator": ca.RoleOperator, "monitoring": ca.RoleMonitoring, "deployer": ca.RoleDeployer}
+	roles := map[string]string{"platform": ca.RolePlatform, "tenant-admin": ca.RoleTenantAdmin, "tenant-deployer": ca.RoleTenantDeployer, "operator": ca.RoleOperator, "monitoring": ca.RoleMonitoring, "deployer": ca.RoleDeployer}
 	r, ok := roles[*role]
+	if r == ca.RoleTenantAdmin || r == ca.RoleTenantDeployer {
+		if len(boxes) > 0 || *tenantName == "" {
+			fmt.Fprintln(stderr, "tenant roles require --tenant and forbid --box")
+			return 2
+		}
+		boxes = append(boxes, *tenantName)
+	} else if *tenantName != "" {
+		fmt.Fprintln(stderr, "--tenant requires a tenant role")
+		return 2
+	}
 	if !ok || *out == "" {
-		fmt.Fprintln(stderr, "--role must be operator, deployer, or monitoring, and --out is required")
+		fmt.Fprintln(stderr, "--role must be operator, platform, tenant-admin, tenant-deployer, deployer, or monitoring, and --out is required")
 		return 2
 	}
 	m, err := master.OpenAuthority(*dataDir)

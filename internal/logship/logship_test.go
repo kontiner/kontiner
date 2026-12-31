@@ -167,3 +167,26 @@ func TestHTTPPusherError(t *testing.T) {
 		t.Error("expected error on 500")
 	}
 }
+
+func TestOrderedLinesAcrossFlushes(t *testing.T) {
+	p := &fakePusher{}
+	s := NewShipper(p, 100)
+	l := Labels{Workload: "web", Instance: "i", Worker: "w"}
+	ts := time.UnixMilli(1000)
+	for i := range 24 {
+		if err := s.Enqueue(l, Entry{TS: ts.Add(time.Millisecond), Line: "other"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Enqueue(l, Entry{TS: ts, Line: "trace"}); err != nil {
+			t.Fatal(err)
+		}
+		if !s.pending[len(s.pending)-1].entry.TS.Equal(ts.Add(time.Duration(i))) {
+			t.Fatal(i)
+		}
+		if i == 15 {
+			if err := s.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

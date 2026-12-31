@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/savana-id/kontiner/internal/tenant"
 	"net"
 	"net/netip"
 	"os"
@@ -107,6 +108,13 @@ func (d *DNS) answer(ctx context.Context, q []byte, src netip.Addr) []byte {
 	lookup, internal := strings.CutSuffix(name, "."+Domain)
 	d.mu.RLock()
 	box := d.boxOf[src]
+	if t := tenant.Owner(box); t != tenant.Default {
+		if service, target, ok := strings.Cut(lookup, "."); ok && !strings.Contains(target, ".") {
+			if scoped, err := tenant.Name(t, target); err == nil {
+				lookup = Name(service, scoped)
+			}
+		}
+	}
 	key := ""
 	if workload, rest, two := strings.Cut(lookup, "."); box != "" && !two {
 		key = Name(lookup, box) // WORKLOAD: in the asker's Box

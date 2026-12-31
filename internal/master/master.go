@@ -55,6 +55,8 @@ type Master struct {
 	Vertical *vertical.Board
 
 	usageMeter usageMeter
+	// platform are the addresses that tenants reach only on port 443.
+	platform atomic.Pointer[[]string]
 	// Version is the master's build version for the worker skew check.
 	// Bootstrap sets it to version.Version.
 	Version string

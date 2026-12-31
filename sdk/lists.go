@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -12,11 +13,12 @@ import (
 
 // BoxSummary is a Box as ListBoxes returns it; GetBox has its details.
 type BoxSummary struct {
-	Name                  string `json:"name"`
-	Revision              int64  `json:"revision"`
-	LastSucceededRevision int64  `json:"lastSucceededRevision,omitempty"`
-	LastOperation         string `json:"lastOperation,omitempty"` // an operation ID
-	LastOperationPhase    string `json:"lastOperationPhase,omitempty"`
+	Labels                map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Name                  string            `json:"name"`
+	Revision              int64             `json:"revision"`
+	LastSucceededRevision int64             `json:"lastSucceededRevision,omitempty"`
+	LastOperation         string            `json:"lastOperation,omitempty"` // an operation ID
+	LastOperationPhase    string            `json:"lastOperationPhase,omitempty"`
 	// Instances and Ready count the Box's instances.
 	Instances int       `json:"instances"`
 	Ready     int       `json:"ready"`
@@ -232,4 +234,10 @@ func listOf[T any](ctx context.Context, c *Client, resource string) ([]T, error)
 		return nil, err
 	}
 	return list.Items, nil
+}
+
+// DeleteVolume requests irreversible deletion of an unused volume. The
+// worker deletes it asynchronously. The name remains reserved.
+func (c *Client) DeleteVolume(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/api/"+APIVersion+"/volumes/"+url.PathEscape(name), nil, nil, nil)
 }

@@ -143,6 +143,13 @@ func (c *CA) IssueClientFor(commonName, role string, validity time.Duration, box
 	if validity < time.Hour || validity > MaxClientValidity {
 		return nil, nil, fmt.Errorf("ca: validity %s must be between 1h and %s", validity, MaxClientValidity)
 	}
+	if role == RoleTenantAdmin || role == RoleTenantDeployer {
+		if len(boxes) != 1 || !validBoxName(boxes[0]) || boxes[0] == "default" {
+			return nil, nil, errors.New("one tenant required")
+		}
+		uris := []*url.URL{{Scheme: "kontiner-tenant", Host: "tenant", Path: "/" + boxes[0]}}
+		return c.issueFor(commonName, []string{role}, nil, nil, uris, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, validity, time.Now())
+	}
 	if len(boxes) > 0 && role != RoleDeployer {
 		return nil, nil, errors.New("ca: only deployer identities can be scoped to Boxes")
 	}
@@ -216,9 +223,12 @@ func VerifyCSR(csrPEM []byte) (string, error) {
 // Roles carried in a client certificate's Organization. A certificate has
 // exactly one; the API authorizes by it.
 const (
-	RoleWorker     = "kontiner:workers"
-	RoleOperator   = "kontiner:operators"
-	RoleMonitoring = "kontiner:monitoring"
+	RoleWorker         = "kontiner:workers"
+	RolePlatform       = "kontiner:platform"
+	RoleTenantAdmin    = "kontiner:tenant-admin"
+	RoleTenantDeployer = "kontiner:tenant-deployer"
+	RoleOperator       = "kontiner:operators"
+	RoleMonitoring     = "kontiner:monitoring"
 	// RoleDeployer is for CI: apply Boxes and follow or abort its own applies.
 	RoleDeployer = "kontiner:deployers"
 	RoleBox      = "kontiner:boxes"
@@ -228,7 +238,7 @@ const (
 )
 
 func knownRole(r string) bool {
-	return r == RoleWorker || r == RoleOperator || r == RoleMonitoring || r == RoleDeployer || r == RoleBox || r == RoleIngress
+	return r == RolePlatform || r == RoleTenantAdmin || r == RoleTenantDeployer || r == RoleWorker || r == RoleOperator || r == RoleMonitoring || r == RoleDeployer || r == RoleBox || r == RoleIngress
 }
 
 // SignBoxCSR issues an instance identity with a master-selected Box name and

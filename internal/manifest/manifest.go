@@ -79,8 +79,9 @@ const MinVolumeSize = 16 << 20
 
 // BoxSpec lists the Box's members.
 type BoxSpec struct {
-	Members   []Member   `yaml:"members" json:"members"`
-	APIAccess *APIAccess `yaml:"apiAccess,omitempty" json:"apiAccess,omitempty"`
+	Labels    map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Members   []Member          `yaml:"members" json:"members"`
+	APIAccess *APIAccess        `yaml:"apiAccess,omitempty" json:"apiAccess,omitempty"`
 }
 
 // APIAccess grants an in-cluster Box identity access to a single target Box.
@@ -470,6 +471,8 @@ type IngressSpec struct {
 
 // CronJobSpec runs a one-shot job on a schedule.
 type CronJobSpec struct {
+	// RunOnce starts one job per name, without a schedule.
+	RunOnce bool `yaml:"runOnce,omitempty" json:"runOnce,omitempty"`
 	// Schedule is a five-field cron expression (minute hour day-of-month
 	// month day-of-week) or a shorthand such as @daily.
 	Schedule string `yaml:"schedule" json:"schedule"`
@@ -570,7 +573,7 @@ func (o Object) Group() string { g, _, _ := strings.Cut(o.APIVersion, "/"); retu
 // BuiltinKind reports whether kind is one of Kontiner's own kinds.
 func BuiltinKind(kind string) bool {
 	switch kind {
-	case "Box", "Volume", "Workload", "Service", "Ingress", "CronJob", "Autoscaler", "ExternalSecret", "ExternalConfig":
+	case "Box", "Volume", "Workload", "Service", "Ingress", "Job", "CronJob", "Autoscaler", "ExternalSecret", "ExternalConfig":
 		return true
 	}
 	return false
@@ -610,6 +613,7 @@ type Named[T any] struct {
 
 // Bundle is a parsed, validated Box manifest.
 type Bundle struct {
+	Labels          map[string]string           `yaml:"labels,omitempty" json:"labels,omitempty"`
 	Box             string                      `json:"box"`
 	APIAccess       *APIAccess                  `json:"apiAccess,omitempty"`
 	Members         []Member                    `json:"members"`
@@ -739,6 +743,11 @@ func Parse(r io.Reader) (*Bundle, error) {
 			p.add(where, "metadata.name %q must be a lowercase DNS label (a-z, 0-9, -; at most 63)", h.Metadata.Name)
 			continue
 		}
+		// A Job uses the existing run history and assignment machinery.
+		once := h.Kind == "Job" && !plugin
+		if once {
+			h.Kind = "CronJob"
+		}
 		key := h.Kind + "/" + h.Metadata.Name
 		if seen[key] {
 			p.add(where, "duplicate document")
@@ -790,6 +799,12 @@ func Parse(r io.Reader) (*Bundle, error) {
 			var s BoxSpec
 			if decodeSpec(&s) {
 				b.Box, b.Members = h.Metadata.Name, s.Members
+				for j, m := range b.Members {
+					if m.Kind == "Job" {
+						b.Members[j].Kind = "CronJob"
+					}
+				}
+				b.Labels = s.Labels
 				b.APIAccess = s.APIAccess
 				box = b
 			}
@@ -821,6 +836,9 @@ func Parse(r io.Reader) (*Bundle, error) {
 		case "CronJob":
 			var s CronJobSpec
 			if decodeSpec(&s) {
+				if once {
+					s.RunOnce = true
+				}
 				b.CronJobs = append(b.CronJobs, Named[CronJobSpec]{h.Metadata.Name, s})
 			}
 		case "Autoscaler":
@@ -831,7 +849,7 @@ func Parse(r io.Reader) (*Bundle, error) {
 		case "Volume":
 			p.add(where, "a Volume has no document: list it as a Box member and apply creates it")
 		default:
-			p.add(where, "unknown kind %q (Box, Workload, Service, Ingress, CronJob, Autoscaler, ExternalSecret, ExternalConfig)", h.Kind)
+			p.add(where, "unknown kind %q (Box, Workload, Service, Ingress, Job, CronJob, Autoscaler, ExternalSecret, ExternalConfig)", h.Kind)
 		}
 	}
 	if box == nil && len(p.list) == 0 {
@@ -861,6 +879,14 @@ func Validate(b *Bundle) error {
 func validate(b *Bundle, p *problems) {
 	members := map[string]bool{}
 	where := fmt.Sprintf("Box %q", b.Box)
+	if len(b.Labels) > cluster.MaxLabels {
+		p.add(where, "at most %d labels", cluster.MaxLabels)
+	}
+	for _, k := range slices.Sorted(maps.Keys(b.Labels)) {
+		if err := cluster.ValidateLabel(k, b.Labels[k]); err != nil {
+			p.add(where, "labels: %v", err)
+		}
+	}
 	if a := b.APIAccess; a != nil {
 		switch a.Scope {
 		case ScopeSecretsWrite:
@@ -1076,7 +1102,11 @@ func port(n int) bool { return n >= 1 && n <= 65535 }
 func validateCronJob(c Named[CronJobSpec], members map[string]bool, p *problems) {
 	at := fmt.Sprintf("CronJob %q", c.Name)
 	s := c.Spec
-	if _, err := cron.Parse(s.Schedule); err != nil {
+	if s.RunOnce {
+		if s.Schedule != "" || s.TimeZone != "" || s.StartingDeadline != "" || s.ConcurrencyPolicy != "" {
+			p.add(at, "runOnce cannot have schedule, timeZone, startingDeadline or concurrencyPolicy")
+		}
+	} else if _, err := cron.Parse(s.Schedule); err != nil {
 		p.add(at, "schedule: %v", err)
 	}
 	if s.TimeZone != "" {

@@ -94,3 +94,31 @@ func TestVolumeCreateThenStatefulApply(t *testing.T) {
 		t.Fatalf("apply: %s %s", phase, o.Reason)
 	}
 }
+
+func TestRetireUnusedVolume(t *testing.T) {
+	l := newLab(t)
+	dir := t.TempDir()
+	if err := l.join("w1", dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := syncerFor(t, dir, newFakeExec(), &bytes.Buffer{})
+	store := volume.NewStore(filepath.Join(dir, "volumes"), volume.DirSubvolumer{})
+	s.Volumes = &LocalVolumes{Store: store, Node: "w1"}
+	if _, _, err := l.m.CreateVolume("old", "w1", "ops", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.m.DeleteVolume("old", "ops", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.Sync(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.Exists("old") {
+		t.Fatal("volume survived deletion or was recreated")
+	}
+}

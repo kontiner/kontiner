@@ -103,7 +103,7 @@ func TestConcurrentPullsAllSucceed(t *testing.T) {
 			defer wg.Done()
 			f := newStep("same")
 			f.finish <- nil
-			errs <- <-ensureAsync(Puller{Fetcher: f, Cache: cache}, dig)
+			errs <- <-ensureAsync(Puller{Resolver: &fakeResolver{dig: dig}, Fetcher: f, Cache: cache}, dig)
 		}()
 	}
 	wg.Wait()
