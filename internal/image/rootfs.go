@@ -37,6 +37,66 @@ func (CopySnapshotter) Destroy(_ context.Context, dest string) error {
 type RootFS struct {
 	Cache       Cache
 	Snapshotter Snapshotter
+	// Limiter limits what an instance may add to its rootfs. Nil where the
+	// filesystem cannot.
+	Limiter Limiter
+}
+
+// Limiter makes directories that can only grow so far.
+type Limiter interface {
+	// Create makes an empty directory at dest that Limit works on.
+	Create(ctx context.Context, dest string) error
+	// Limit caps what the directory holds.
+	Limit(ctx context.Context, dest string, bytes int64) error
+	// Destroy removes it; it reports false for a directory that Create did
+	// not make.
+	Destroy(ctx context.Context, dest string) (bool, error)
+}
+
+// ErrNoLimiter means that the size of a rootfs cannot be limited here.
+var ErrNoLimiter = errors.New("image: files outside volumes cannot be limited on this node: it is not on Btrfs")
+
+// PrepareLimited is Prepare for an instance that may add at most bytes to what
+// its image holds.
+func (r RootFS) PrepareLimited(ctx context.Context, dig Digest, dest string, bytes int64) error {
+	if r.Limiter == nil {
+		return ErrNoLimiter
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+	if err := r.Limiter.Create(ctx, dest); err != nil {
+		return err
+	}
+	if err := r.Prepare(ctx, dig, dest); err != nil {
+		return err
+	}
+	used, err := treeSize(dest)
+	if err != nil {
+		return err
+	}
+	return r.Limiter.Limit(ctx, dest, used+bytes)
+}
+
+// treeSize is about what a tree takes: its blocks, and some room for the
+// metadata of each file.
+func treeSize(root string) (int64, error) {
+	var sum int64
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			sum += st.Blocks * 512
+		}
+		sum += 1 << 10
+		return nil
+	})
+	return sum, err
 }
 
 // Prepare creates a disposable rootfs for an instance at dest from the cached
@@ -53,6 +113,11 @@ func (r RootFS) Prepare(ctx context.Context, dig Digest, dest string) error {
 
 // Discard removes a disposable rootfs created by Prepare.
 func (r RootFS) Discard(ctx context.Context, dest string) error {
+	if r.Limiter != nil {
+		if done, err := r.Limiter.Destroy(ctx, dest); done || err != nil {
+			return err
+		}
+	}
 	return r.Snapshotter.Destroy(ctx, dest)
 }
 

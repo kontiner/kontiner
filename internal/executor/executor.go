@@ -635,7 +635,20 @@ func (e *Executor) prepare(ctx context.Context, in *inst) (*exec.Cmd, *logbuf.In
 		return nil, nil, err
 	}
 	rootfs := filepath.Join(dir, "rootfs")
-	if err := e.cfg.RootFS.Prepare(ctx, dig, rootfs); err != nil {
+	res, err := limits(a)
+	if err != nil {
+		return nil, nil, err
+	}
+	if res.storage > 0 {
+		err = e.cfg.RootFS.PrepareLimited(ctx, dig, rootfs, res.storage)
+		if errors.Is(err, image.ErrNoLimiter) {
+			fmt.Fprintf(e.cfg.Log, "executor: %s: %v\n", id, err)
+			err = e.cfg.RootFS.Prepare(ctx, dig, rootfs)
+		}
+	} else {
+		err = e.cfg.RootFS.Prepare(ctx, dig, rootfs)
+	}
+	if err != nil {
 		return nil, nil, fmt.Errorf("rootfs: %w", err)
 	}
 	user := cfg.User
@@ -700,10 +713,6 @@ func (e *Executor) prepare(ctx context.Context, in *inst) (*exec.Cmd, *logbuf.In
 		mounts = append(mounts, runtime.Mount{Destination: "/etc/resolv.conf", Type: "bind", Source: att.ResolvConf,
 			Options: []string{"bind", "ro", "nosuid", "nodev", "noexec"}})
 		e.set(in, func(st *agent.ExecStatus) { st.IP = att.IP.Addr().String() })
-	}
-	res, err := limits(a)
-	if err != nil {
-		return nil, nil, err
 	}
 	hostname := id
 	if len(hostname) > 63 {
@@ -868,7 +877,9 @@ func lstatIn(rootfs, p string) (os.FileInfo, error) {
 	return root.Lstat(rel)
 }
 
-type resources struct{ mem, cpu, pids int64 }
+// resources are the limits of an instance; storage is for the files outside its
+// volumes, 0 for no limit.
+type resources struct{ mem, cpu, pids, storage int64 }
 
 // limits: memory is capped at the limit, else the request (the scheduler
 // placed the instance by it); CPU is capped only by an explicit limit; PIDs
@@ -892,6 +903,13 @@ func limits(a master.Assignment) (resources, error) {
 	}
 	if l.PIDs > 0 {
 		r.pids = l.PIDs
+	}
+	if l.Storage != "" {
+		n, err := quantity.ParseMemoryBytes(l.Storage)
+		if err != nil {
+			return r, fmt.Errorf("storage limit: %w", err)
+		}
+		r.storage = n
 	}
 	return r, nil
 }

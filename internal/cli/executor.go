@@ -143,6 +143,9 @@ func newExecutors(ctx context.Context, o executorOptions) (*executors, error) {
 		UserNS:   idmap,
 		Log:      o.Log,
 	}
+	if onBtrfs(l.Instances) {
+		cfg.RootFS.Limiter = &volume.Quotas{Log: o.Log}
+	}
 	if o.Material != nil {
 		cfg.Material = o.Material
 	}
