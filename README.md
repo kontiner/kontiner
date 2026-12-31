@@ -26,13 +26,27 @@ static binary (`kt`).
   optionally synced from Vault (`ExternalSecret`, `ExternalConfig`). Changing a
   Config or Secret rolls out the workloads that use it.
 - **Stateful workloads.** Named Btrfs volumes with a single writer, fencing, and
-  proof of stop before another node takes over.
+  proof of stop before another node takes over. A volume can have
+  [a copy on another node](docs/deploy-box.md#keep-a-copy-on-another-node) and
+  [fail over by itself](docs/deploy-box.md#fail-over-without-an-operator). Writes
+  after the last copy are then lost.
+- **Can survive the loss of a host.** Replicas without volumes
+  [move to other nodes](docs/deploy-box.md#when-a-node-is-gone), Traefik runs on
+  [several nodes](docs/networking.md#an-entrance-that-survives-a-lost-node), and a
+  cluster can have [three or five masters](docs/setup-master.md#several-masters).
+- **Scaling and limits.** An [Autoscaler](docs/observability.md#autoscaling-on-cpu)
+  changes the replicas by CPU use, and Kontiner
+  [recommends CPU and memory](docs/observability.md#recommendations-for-cpu-and-memory)
+  for every workload. [A Box](docs/deploy-box.md#limit-a-whole-box) and
+  [a volume](docs/deploy-box.md#limit-the-size-of-a-volume) can have limits.
+- **Placement.** Choose nodes [by label](docs/deploy-box.md#choose-the-nodes), or run
+  [one instance on every node](docs/deploy-box.md#one-instance-on-every-node).
 - **Backups.** [`kt backup`](docs/backup.md) copies every volume and the master's
   state to an S3-compatible bucket each day, encrypted, while applications keep
   running.
 - **One-command upgrades.** [`sudo kt upgrade`](docs/upgrade.md) on each host, the
   master first.
-- **Batteries included.** Internal DNS, NodePort Services, Traefik Ingress with
+- **Batteries included.** Internal DNS, NodePort Services over TCP and [UDP](docs/networking.md#udp), Traefik Ingress with
   TLS, CronJobs, a private registry, [pulls from private registries](docs/private-registry.md) (ghcr.io, Docker Hub) with `imagePullSecrets`, [`kt logs`/`kt exec -it`/`kt port-forward`](docs/deploy-box.md#5-debug-an-instance), Prometheus/Loki/Grafana
   with `kt setup monitoring` and [dashboards](docs/observability.md) for every Box, workload, and instance, and a GitHub Action for deploys.
 - **Extensible.** [Plugins](plugins/README.md) add their own [kinds](docs/plugin-kinds.md)
@@ -40,7 +54,7 @@ static binary (`kt`).
 - **Works across subnets.** Workers on the same LAN are routed directly;
   workers behind a router are joined with IP-in-IP.
 
-See the [design](DESIGN.md), the [operator guide](docs/README.md), and the [plan](PLAN.md).
+See the [design](DESIGN.md), the [operator guide](docs/README.md), and the [roadmap](ROADMAP.md).
 
 ## Architecture
 
@@ -370,7 +384,7 @@ See [Choosing or changing the Traefik ports](docs/networking.md#choosing-or-chan
 
 A worker can also run a Box from a local file without a master: copy `hello.yaml` to `/var/lib/kontiner/boxes/` and run `sudo kt worker run` ([standalone mode](docs/setup-worker.md#standalone-mode-without-a-master)).
 
-Next: [master setup](docs/setup-master.md), [worker setup](docs/setup-worker.md), [deploying a Box](docs/deploy-box.md), [monitoring](docs/observability.md), and the [plan](PLAN.md). The master uses embedded etcd by default.
+Next: [master setup](docs/setup-master.md), [worker setup](docs/setup-worker.md), [deploying a Box](docs/deploy-box.md), [monitoring](docs/observability.md), and the [roadmap](ROADMAP.md). The master uses embedded etcd by default.
 
 Ready-made example manifests are in [`scripts/samples/`](scripts/samples), including `web.yaml` (stateless), `redis.yaml` (stateful), and [PostgreSQL active/passive](scripts/samples/postgres-active-passive.md) with streaming replication and manual failover.
 
@@ -386,6 +400,7 @@ Ready-made example manifests are in [`scripts/samples/`](scripts/samples), inclu
 | `services` | `service`, `svc` |
 | `ingresses` | `ingress`, `ing` |
 | `volumes` | `volume`, `vol` |
+| `autoscalers` | `autoscaler`, `as`, `hpa` |
 | `cronjobs` | `cronjob`, `cj`, `cron` |
 | `instances` | `instance`, `inst`, `ins` |
 | `operations` | `operation`, `op`, `ops` |
