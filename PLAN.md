@@ -159,7 +159,11 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ### To decide
 
-- [ ] Whether a snapshot every 30 seconds is cheap enough, also with Btrfs quotas on. Measure the two together.
+- [x] Whether a snapshot every 30 seconds is cheap enough, also with Btrfs quotas on. Yes, measured on 31 December 2026 on a VM, with a file of 100 MB in memory, 1,000 random writes of 8 KB a second, each synced, and a snapshot every 2 seconds:
+  - A snapshot took 7 to 33 ms. Sending the changes to nowhere took 0.1 to 0.3 s for 17 MB written, and the data sent was about as large as what was written.
+  - Half of the writes took 0.5 ms in every case. With quotas and snapshots together the slowest took about 90 ms, against 10 ms with neither.
+  - On the disk of the VM a snapshot took up to 164 ms, and one send 3 s. The disk was too uneven to compare the speed of writes.
+  - Not measured: a large volume with many files, and the network between the nodes.
 - [x] Whether the standby copy counts toward the storage limit of the Box. No: the limit covers what the application stores. `kt` shows the space of the copy separately.
 - [x] How the standby is chosen, and what happens when it is lost too. The manifest names the node, and the master never picks another. When it is lost, the application goes on, and an alert says that there is no current copy, until the operator names another node.
 
