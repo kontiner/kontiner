@@ -309,19 +309,9 @@ func syncRoutes(ctx context.Context, r Runner, peers map[string]string) error {
 			}
 		}
 	}
-	out, err := r.Run(ctx, "", "ip", "-j", "route", "show", "proto", routeProto)
+	have, err := peerRoutes(ctx, r)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
-	}
-	var have []struct {
-		Dst     string `json:"dst"`
-		Gateway string `json:"gateway"`
-		Dev     string `json:"dev"`
-	}
-	if len(strings.TrimSpace(string(out))) > 0 {
-		if err := json.Unmarshal(out, &have); err != nil {
-			return errors.Join(append(errs, fmt.Errorf("read routes: %w", err))...)
-		}
 	}
 	for _, rt := range have {
 		w, ok := want[rt.Dst]
@@ -347,6 +337,28 @@ func syncRoutes(ctx context.Context, r Runner, peers map[string]string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// hostRoute is a route as `ip -j` shows it.
+type hostRoute struct {
+	Dst     string `json:"dst"`
+	Gateway string `json:"gateway"`
+	Dev     string `json:"dev"`
+}
+
+// peerRoutes returns the routes to other workers' subnets on this host.
+func peerRoutes(ctx context.Context, r Runner) ([]hostRoute, error) {
+	out, err := r.Run(ctx, "", "ip", "-j", "route", "show", "proto", routeProto)
+	if err != nil {
+		return nil, err
+	}
+	var have []hostRoute
+	if len(strings.TrimSpace(string(out))) > 0 {
+		if err := json.Unmarshal(out, &have); err != nil {
+			return nil, fmt.Errorf("read routes: %w", err)
+		}
+	}
+	return have, nil
 }
 
 // directlyConnected reports whether addr is on one of this host's networks
