@@ -49,6 +49,7 @@ var routeRoles = map[string]string{
 	"POST /api/v1/nodes/{name}/cordon":    "operator",
 	"POST /api/v1/nodes/{name}/ingress":   "operator",
 	"DELETE /api/v1/nodes/{name}/ingress": "operator",
+	"PATCH /api/v1/nodes/{name}/labels":   "operator",
 	"POST /api/v1/nodes/{name}/uncordon":  "operator",
 	"POST /api/v1/nodes/{name}/drain":     "operator",
 	"GET /api/v1/nodes/{name}/drain":      "operator",

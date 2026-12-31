@@ -26,6 +26,24 @@ func (c *Client) UncordonNode(ctx context.Context, node string) (*Node, error) {
 	return c.nodeAction(ctx, node, "uncordon")
 }
 
+// LabelNode sets and removes labels of a node, and leaves its others (operator
+// identity only), as `kt node label` does. Instances that run there stay. A
+// master that is too old for it answers ErrNotFound, as for a missing node.
+func (c *Client) LabelNode(ctx context.Context, node string, set map[string]string, remove []string) (*Node, error) {
+	body, err := json.Marshal(struct {
+		Set    map[string]string `json:"set,omitempty"`
+		Remove []string          `json:"remove,omitempty"`
+	}{set, remove})
+	if err != nil {
+		return nil, err
+	}
+	var n Node
+	if err := c.do(ctx, http.MethodPatch, "/api/"+APIVersion+"/nodes/"+url.PathEscape(node)+"/labels", http.Header{"Content-Type": {"application/json"}}, body, &n); err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
 func (c *Client) nodeAction(ctx context.Context, node, action string) (*Node, error) {
 	var n Node
 	if err := c.do(ctx, http.MethodPost, "/api/"+APIVersion+"/nodes/"+url.PathEscape(node)+"/"+action, nil, nil, &n); err != nil {
