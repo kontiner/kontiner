@@ -7,7 +7,7 @@ What is missing and in which order we want to build it. Checked against the code
 
 ## Resource limits per Box
 
-**Status: built and tested, not merged,** except the limit of a tenant, which needs tenants first. CPU and memory are in [#97](https://github.com/savana-id/kontiner/pull/97); storage is on the local branch `work/todo` ([a Box](docs/deploy-box.md#limit-a-whole-box), [a volume](docs/deploy-box.md#limit-the-size-of-a-volume)). Useful without tenants too, so it comes before them.
+**Status: merged,** except the limit of a tenant, which needs tenants first. CPU and memory came with [#97](https://github.com/savana-id/kontiner/pull/97), storage with [#99](https://github.com/savana-id/kontiner/pull/99) ([a Box](docs/deploy-box.md#limit-a-whole-box), [a volume](docs/deploy-box.md#limit-the-size-of-a-volume)). Useful without tenants too, so it comes before them.
 
 Before this, CPU and memory limits belonged to a workload, and nothing limited a whole Box. A volume had no size: it grew until the disk of its node was full, and then every Box on that node could fail to write. An administrator could limit a volume by hand with Btrfs quotas, but the limit was lost when the volume moved.
 
@@ -133,7 +133,7 @@ Built, tested, and merged:
 
 A volume can name one standby node. It is optional: a volume without one behaves as it does today.
 
-- **Active and standby.** The active node writes. The standby only receives a Btrfs snapshot at an interval, for example every 30 seconds, and only what changed since the last one. Today `btrfs send` always sends the whole volume, so sending only the changes is new work.
+- **Active and standby.** The active node writes. The standby only receives a Btrfs snapshot at an interval, for example every 30 seconds, and only what changed since the last one. Sending only the changes is built (`internal/volume/standby.go`), and not used yet: of a volume of 32 MB with 160 KB changed, it sent 165 KB. Both nodes keep the last snapshot that both have. Without one, the whole volume is sent.
 - **Any application.** The copy is what a power cut would leave. Databases with a journal recover from that by themselves.
 - **Writes since the last snapshot are lost** in a failover. `kt describe` and an alert show how old the copy is.
 - **Failover.** When the active node is lost, the master makes the standby active and starts the workload there. The old node discards its copy when it returns, and becomes the standby.
@@ -177,7 +177,7 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ## Gaps with Docker Swarm
 
-**Status: in progress.** [Applications that hang](#applications-that-hang) and [more than one Traefik](#an-entrance-that-survives-a-lost-node) are built and tested on the local branch `work/todo`, not merged. The rest is designed, not built. In the order to work on them. A lost node is [above](#when-a-node-is-lost).
+**Status: in progress.** [Applications that hang](#applications-that-hang) and [more than one Traefik](#an-entrance-that-survives-a-lost-node) are merged ([#99](https://github.com/savana-id/kontiner/pull/99)). The rest is designed, not built. In the order to work on them. A lost node is [above](#when-a-node-is-lost).
 
 1. [x] [More than one Traefik](#an-entrance-that-survives-a-lost-node)
 2. [x] [Applications that hang](#applications-that-hang)
@@ -296,7 +296,7 @@ To decide:
 
 ### To fix
 
-- [x] **Do not scale down without history.** Fixed and tested on 31 December 2026, not merged. A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Now the 5 minutes count from the first complete samples, and again after 5 minutes without them. Scaling up stays immediate.
+- [x] **Do not scale down without history.** Fixed on 31 December 2026. A scale-down should use the highest recommendation of the last 5 minutes, and wait 3 minutes after the last change. Both are only in the memory of the master, and empty for a new workload and after a restart of the master. The first complete CPU samples can then remove replicas at once: with four idle replicas and a minimum of 1, the first evaluation asks for 1. Now the 5 minutes count from the first complete samples, and again after 5 minutes without them. Scaling up stays immediate.
 
 ### Not there yet
 
