@@ -42,9 +42,21 @@ fmt.Println(status.Quota, status.Used)
 
 This uses PUT and GET on `/api/v1/tenants/red/quota`. PUT creates the tenant if absent. **Zero and omitted fields mean unlimited.** Quotas count desired limits at maximum replica count, one run per job and retained volume sizes. Active Box operations count toward the operations limit on apply. Lowering a quota leaves running instances alone. Give every capped resource an explicit limit. Use `SetBoxLimits` and `GetBoxLimits` for individual Boxes.
 
-Use `red.Apply` with logical names such as `web`. The master qualifies Box names, volume names and service sharing targets. A service named `db` shared by Box `data` is available as `db.data` inside that tenant. A hostname belongs to one tenant across all paths. Tenant images use Box pull Secrets or anonymous registry access, including on cache hits. Keep a registry available when restarting workloads.
+Use `red.Apply` with logical names such as `web`. The master qualifies Box names, volume names and service sharing targets. Answers use logical names too, also in messages and instance IDs. Names that already have the form `ktn-red--web` are refused. A service named `db` shared by Box `data` is available as `db.data` inside that tenant. Services of `type: NodePort` or `HostPort` are refused: use an Ingress. A hostname belongs to one tenant across all paths. Tenant images use Box pull Secrets or anonymous registry access, including on cache hits. While the registry is down, a cached image still starts for a Box that this registry has already let read it on that worker. A refusal ends that. Boxes without a tenant start cached images without asking the registry.
 
 The existing default namespace keeps its storage keys. Reserve names of the form `ktn-red--web` for the control plane. Check for existing names in that format before upgrading. Tenant names are lowercase DNS labels up to 32 characters without consecutive hyphens. The complete prefixed Box or volume name must fit in 63 characters. The default tenant continues using the original API.
+
+## What a tenant's instances reach
+
+Instances of a tenant reach their own Box, Services shared within the tenant, and the internet, except port 25. They do not reach workers, private networks or metadata addresses. They have no IPv6.
+
+Connections to the internet come from the address of the worker. If a firewall trusts the workers, name what it protects: with `--platform-addresses` on every master, tenants reach only port 443 there. The IPv4 addresses that the masters advertise are always included, but not those behind a DNS name.
+
+```sh
+KONTINER_MASTER_EXTRA_ARGS=--platform-addresses 203.0.113.20,198.51.100.0/28
+```
+
+An application also cannot reach a public address of a worker, so it cannot call its own hostname if the ingress controller answers there.
 
 ## Manifest additions
 
