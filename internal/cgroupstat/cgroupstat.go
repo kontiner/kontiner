@@ -1,8 +1,7 @@
 // Package cgroupstat reads cgroup v2 accounting for an instance and turns the
 // cumulative CPU counter into usage over time. The worker samples each running
 // instance's cgroup; HPA uses the CPU rate relative to the CPU request, and
-// vertical recommendations (KON-4.8) use memory peak, throttling, and OOM
-// kills.
+// the recommendations for CPU and memory use the working set and throttling.
 package cgroupstat
 
 import (
@@ -29,6 +28,26 @@ type Stat struct {
 	OOMKills       uint64 // memory.events oom_kill
 	HasMemoryPeak  bool
 	HasMemoryStats bool
+	InactiveFile   uint64 // memory.stat inactive_file: cached files, not used lately
+}
+
+// WorkingSet is the memory in use without cached files that the kernel drops
+// when the memory is needed. MemoryCurrent and MemoryPeak grow up to the limit
+// in an instance that only reads many files.
+func (s Stat) WorkingSet() uint64 {
+	if s.InactiveFile > s.MemoryCurrent {
+		return 0
+	}
+	return s.MemoryCurrent - s.InactiveFile
+}
+
+// ThrottledRatio is the part of the CPU periods between two readings in which
+// the CPU limit stopped the cgroup.
+func ThrottledRatio(prev, cur Stat) float64 {
+	if cur.NrPeriods <= prev.NrPeriods || cur.NrThrottled < prev.NrThrottled {
+		return 0
+	}
+	return float64(cur.NrThrottled-prev.NrThrottled) / float64(cur.NrPeriods-prev.NrPeriods)
 }
 
 // ErrNoCgroup means the cgroup directory is gone (instance stopped).
@@ -63,6 +82,11 @@ func Read(dir string, now time.Time) (Stat, error) {
 	}
 	if v, err := readUint(filepath.Join(dir, "memory.peak")); err == nil {
 		st.MemoryPeak, st.HasMemoryPeak = v, true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Stat{}, err
+	}
+	if ms, err := readKeyed(filepath.Join(dir, "memory.stat")); err == nil {
+		st.InactiveFile = ms["inactive_file"]
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Stat{}, err
 	}
@@ -140,6 +164,8 @@ type Usage struct {
 	Stat
 	Cores    float64 // CPU cores over the last interval
 	HasCores bool    // false on the first sample or after a counter reset
+	// Throttled is the ThrottledRatio over the last interval.
+	Throttled float64
 }
 
 // Sample reads the instance cgroup and returns usage since its previous sample.
@@ -159,6 +185,7 @@ func (s *Sampler) Sample(instanceID, dir string) (Usage, error) {
 	u := Usage{Stat: st}
 	if had {
 		u.Cores, u.HasCores = CPUCores(prev, st)
+		u.Throttled = ThrottledRatio(prev, st)
 	}
 	return u, nil
 }

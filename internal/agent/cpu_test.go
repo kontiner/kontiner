@@ -52,6 +52,11 @@ type fakeCPUMem struct {
 	mem map[string]uint64
 }
 
+func (f *fakeCPUMem) WorkingSet(id string) (uint64, float64, bool) {
+	b, ok := f.mem[id]
+	return b / 2, 0.25, ok
+}
+
 func (f *fakeCPUMem) MemoryBytes(id string) (uint64, bool) { b, ok := f.mem[id]; return b, ok }
 
 // A CPU source that also knows memory adds it for running instances only.
@@ -70,6 +75,9 @@ func TestStatusesReportMemory(t *testing.T) {
 	got := map[string]*uint64{}
 	for _, st := range s.statuses([]master.Assignment{assign("a", false), assign("c", true)}) {
 		got[st.InstanceID] = st.MemoryBytes
+		if w := st.WorkingSetBytes; st.InstanceID == "a" && (w == nil || *w != 50 || st.Throttled != 0.25) || st.InstanceID == "c" && w != nil {
+			t.Errorf("%s: working set %v, throttled %v", st.InstanceID, w, st.Throttled)
+		}
 	}
 	if got["a"] == nil || *got["a"] != 100 || got["c"] != nil {
 		t.Errorf("memory reports: a=%v c=%v", got["a"], got["c"])

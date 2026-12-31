@@ -61,6 +61,15 @@ type MemorySource interface {
 	MemoryBytes(instanceID string) (bytes uint64, ok bool)
 }
 
+// WorkingSetSource reports what the recommendations for CPU and memory need. A
+// CPUSource that also implements it adds that to the reports.
+type WorkingSetSource interface {
+	// WorkingSet is the memory in use without cached files that the kernel can
+	// drop, and the part of the time that the CPU limit stopped the instance,
+	// at its latest CPU sample.
+	WorkingSet(instanceID string) (bytes uint64, throttled float64, ok bool)
+}
+
 // MasterAPI is the part of the master API the sync loop uses (Master
 // implements it over mTLS).
 type MasterAPI interface {
@@ -437,11 +446,17 @@ func (s *Syncer) statuses(items []master.Assignment) []master.InstanceStatus {
 				st.Phase, st.VolumesUnmounted = instance.PhaseStopped, true
 			}
 		}
-		out = append(out, master.InstanceStatus{
+		r := master.InstanceStatus{
 			InstanceID: a.InstanceID, PlacementGeneration: a.PlacementGeneration, FenceEpoch: s.epoch,
 			Phase: st.Phase, Ready: st.Ready, Reason: st.Reason, Exit: st.Exit, VolumesUnmounted: st.VolumesUnmounted,
 			IP: st.IP, CPUCores: s.cpu(a, st, live), MemoryBytes: s.memory(a, live),
-		})
+		}
+		if src, ok := s.CPU.(WorkingSetSource); ok && live[a.InstanceID] {
+			if b, throttled, ok := src.WorkingSet(a.InstanceID); ok {
+				r.WorkingSetBytes, r.Throttled = &b, throttled
+			}
+		}
+		out = append(out, r)
 	}
 	if s.CPU != nil {
 		s.CPU.Retain(live)
