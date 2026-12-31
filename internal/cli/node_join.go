@@ -158,7 +158,7 @@ func memTotal() (int64, error) {
 }
 
 // runConnected runs the sync loop of a joined worker until ctx ends.
-func runConnected(ctx context.Context, m *agent.Master, dataDir, advertise string, interval time.Duration, ex agent.Executor, moves *agent.MoveCleanup, pn *podnet.Network, stdout io.Writer) error {
+func runConnected(ctx context.Context, m *agent.Master, dataDir, advertise string, interval time.Duration, ex agent.Executor, moves *agent.MoveCleanup, pn *podnet.Network, clean func(), stdout io.Writer) error {
 	if advertise == "" {
 		advertise = outboundIP(m.Server)
 		if m.Node == cluster.SystemWorkerName && net.ParseIP(advertise).IsLoopback() {
@@ -170,8 +170,13 @@ func runConnected(ctx context.Context, m *agent.Master, dataDir, advertise strin
 		}
 	}
 	fmt.Fprintf(stdout, "worker connected mode: node %s, master %s, address %s\n", m.Node, m.Server, advertise)
+	disk := &worker.DiskPressure{MinFreeBytes: 5 << 30, MinFreeRatio: 0.05, MaxFreeRatio: 0.10}
 	s := &agent.Syncer{API: m, Exec: ex, Version: version.Version, Address: advertise, Log: stdout, Interval: interval,
-		Disk: func() (int64, bool) { return freeDisk(dataDir), false }}
+		Disk: func() (int64, bool) {
+			free := freeDisk(dataDir)
+			return free, disk.Observe(free, diskSize(dataDir))
+		}}
+	s.Clean = clean
 	host := hoststat.NewSampler(interval * 9 / 10)
 	s.Host = func() *cluster.NodeUsage {
 		u := host.Sample()

@@ -105,7 +105,10 @@ type Config struct {
 	Net        Network
 	Material   materialSource
 	LogOptions logbuf.Options
-	Log        io.Writer
+	// ImageUse is held for reading while an instance is made from its image,
+	// by every executor that shares the cache. Nil when nothing removes images.
+	ImageUse *sync.RWMutex
+	Log      io.Writer
 }
 
 // Network attaches instances to the worker's instance network
@@ -143,6 +146,7 @@ type inst struct {
 	envPipe    *secretEnvPipe
 	// reason is the terminal reason without the teardown note.
 	reason string
+	image  image.Digest // guarded by Executor.mu; zero until it is known
 	// logs takes the instance's events while its process runs; nil before
 	// and after. Guarded by Executor.mu.
 	logs *logbuf.InstanceLog
@@ -326,8 +330,8 @@ func (e *Executor) terminate(in *inst, grace time.Duration) {
 	}
 }
 
-// Forget drops a terminal instance and its directory (its logs stay in the
-// log directory until the quota removes them).
+// Forget drops a terminal instance and its directory. Its logs stay until
+// CleanLogs.
 func (e *Executor) Forget(id string) {
 	e.mu.Lock()
 	in, ok := e.inst[id]
@@ -341,6 +345,70 @@ func (e *Executor) Forget(id string) {
 		_ = os.Remove(filepath.Join(e.dir(id), metaFile))
 		_ = os.RemoveAll(filepath.Join(e.dir(id), "bundle"))
 	}
+}
+
+// Images are the images of the instances that are not terminal.
+func (e *Executor) Images() map[image.Digest]bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[image.Digest]bool{}
+	for _, in := range e.inst {
+		if !in.image.IsZero() && !in.st.Phase.Terminal() {
+			out[in.image] = true
+		}
+	}
+	return out
+}
+
+// CleanLogs removes the logs of forgotten instances that nothing wrote to for
+// the given time. It returns how many instances that were.
+func (e *Executor) CleanLogs(age time.Duration, now time.Time) (int, error) {
+	entries, err := os.ReadDir(e.cfg.Dir)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, d := range entries {
+		id := d.Name()
+		dir := e.dir(id)
+		e.mu.Lock()
+		_, known := e.inst[id]
+		e.mu.Unlock()
+		// Only what Forget leaves: with its record or its rootfs, an instance
+		// still has something to clean up first.
+		if known || !d.IsDir() || !instanceIDRE.MatchString(id) || present(filepath.Join(dir, metaFile)) || present(filepath.Join(dir, "rootfs")) {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(dir, "logs"))
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		var last time.Time
+		for _, f := range files {
+			if fi, err := f.Info(); err == nil && fi.ModTime().After(last) {
+				last = fi.ModTime()
+			}
+		}
+		if now.Sub(last) < age {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "logs")); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		_ = os.Remove(dir) // only when nothing else is left
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+func present(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // Instances returns every known instance's state.
@@ -606,10 +674,18 @@ func (e *Executor) prepare(ctx context.Context, in *inst) (*exec.Cmd, *logbuf.In
 	if err != nil {
 		return nil, nil, err
 	}
+	// CleanImages waits until the image is copied.
+	if e.cfg.ImageUse != nil {
+		e.cfg.ImageUse.RLock()
+		defer e.cfg.ImageUse.RUnlock()
+	}
 	dig, err := e.cfg.Puller.Ensure(pullCtx, ref, e.cfg.Platform)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pull: %w", err)
 	}
+	e.mu.Lock()
+	in.image = dig
+	e.mu.Unlock()
 	cfg, err := e.cfg.Puller.Cache.Config(dig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("image config: %w", err)

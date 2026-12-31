@@ -405,3 +405,33 @@ func TestJoinRetryAfterLostResponse(t *testing.T) {
 		t.Error("token reused after the node reported")
 	}
 }
+
+// Disk pressure reaches the master, and the worker frees space, but not in
+// every round.
+func TestDiskPressureCleansUp(t *testing.T) {
+	l := newLab(t)
+	dir := t.TempDir()
+	if err := l.join("w1", dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	s := syncerFor(t, dir, newFakeExec(), &log)
+	low, cleaned := false, make(chan struct{}, 10)
+	s.Disk = func() (int64, bool) { return 1 << 30, low }
+	s.Clean = func() { cleaned <- struct{}{} }
+	for _, low = range []bool{false, true, true} {
+		if err := s.Sync(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		n, err := l.m.Nodes.Get("w1")
+		if err != nil || n.DiskPressure != low {
+			t.Errorf("pressure %v on the master, want %v (%v)", n.DiskPressure, low, err)
+		}
+	}
+	<-cleaned
+	select {
+	case <-cleaned:
+		t.Error("cleaned twice within a minute")
+	case <-time.After(50 * time.Millisecond):
+	}
+}

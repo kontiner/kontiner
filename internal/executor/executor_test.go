@@ -253,12 +253,28 @@ func TestRunExitAndLogs(t *testing.T) {
 	if st := status(e, "web-a1"); st.Phase != instance.PhaseFailed {
 		t.Errorf("restarted in place: %+v", st)
 	}
+	if len(e.Images()) != 0 {
+		t.Error("a failed instance keeps its image")
+	}
+	later := time.Now().Add(2 * time.Hour)
+	if n, err := e.CleanLogs(time.Hour, later); n != 0 || err != nil {
+		t.Errorf("logs of an instance that is still known: %d %v", n, err)
+	}
 	e.Forget("web-a1")
 	if len(e.Instances()) != 0 {
 		t.Error("not forgotten")
 	}
 	if !strings.Contains(h.logs("web-a1"), "oops") {
 		t.Error("logs removed by Forget")
+	}
+	if n, err := e.CleanLogs(time.Hour, time.Now()); n != 0 || err != nil {
+		t.Errorf("recent logs: %d %v", n, err)
+	}
+	if n, err := e.CleanLogs(time.Hour, later); n != 1 || err != nil {
+		t.Errorf("old logs: %d %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "instances", "web-a1")); !os.IsNotExist(err) {
+		t.Errorf("directory left: %v", err)
 	}
 }
 

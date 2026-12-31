@@ -373,7 +373,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	if connected {
 		moves := &agent.MoveCleanup{Store: exs.Volumes, Snap: exs.Snap}
 		go func() {
-			syncErr <- runConnected(ctx, connection, *dataDir, *advertise, *interval, ex, moves, pn, stdout)
+			syncErr <- runConnected(ctx, connection, *dataDir, *advertise, *interval, ex, moves, pn, func() { exs.Clean(stdout) }, stdout)
 		}()
 	} else {
 		dir := *boxesDir
