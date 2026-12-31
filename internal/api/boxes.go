@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/savana-id/kontiner/internal/ca"
 	"github.com/savana-id/kontiner/internal/store"
-	"github.com/savana-id/kontiner/internal/tenant"
 	"io"
 	"net/http"
 	"strconv"
@@ -146,9 +145,6 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, id Identity) {
 		fromError(w, err)
 		return
 	}
-	if id.Tenant != "" {
-		_, res.Box.Name = tenant.Split(res.Box.Name)
-	}
 	writeJSON(w, http.StatusAccepted, ApplyResponse{Result: result(res.Operation, res.Box), Changed: res.Changed})
 }
 
@@ -190,9 +186,6 @@ func (s *Server) listBoxes(w http.ResponseWriter, _ *http.Request, id Identity) 
 	items := make([]master.BoxSummary, 0, len(all))
 	for _, b := range all {
 		if id.MayUseBox(b.Name) {
-			if id.Tenant != "" {
-				_, b.Name = tenant.Split(b.Name)
-			}
 			items = append(items, b)
 		}
 	}
@@ -251,10 +244,6 @@ func (s *Server) getBox(w http.ResponseWriter, r *http.Request, id Identity) {
 	if err != nil {
 		fromError(w, err)
 		return
-	}
-	if id.Tenant != "" {
-		_, st.Name = tenant.Split(st.Name)
-		_, st.Bundle.Box = tenant.Split(st.Bundle.Box)
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -322,9 +311,6 @@ func (s *Server) operationResult(w http.ResponseWriter, r *http.Request, id Iden
 			fromError(w, err)
 			return
 		}
-	}
-	if id.Tenant != "" {
-		_, rec.Name = tenant.Split(rec.Name)
 	}
 	res := result(op, rec)
 	if members, err := s.M.RolloutMembers(op.ID); err == nil {

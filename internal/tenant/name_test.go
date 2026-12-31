@@ -20,7 +20,9 @@ func TestNameBoundaries(t *testing.T) {
 			t.Fatal(team)
 		}
 	}
-	if _, err := Name(Default, "ktn-red--web"); err == nil {
-		t.Fatal("default entered reserved namespace")
+	for _, team := range []string{Default, "red", "blue"} {
+		if got, err := Name(team, "ktn-red--web"); err == nil {
+			t.Fatalf("tenant %s: qualified name accepted as %s", team, got)
+		}
 	}
 }

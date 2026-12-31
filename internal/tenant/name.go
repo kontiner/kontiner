@@ -29,7 +29,13 @@ func Split(s string) (string, string) {
 }
 
 func Owner(s string) string { t, _ := Split(s); return t }
+
+// Name qualifies the logical name n. A name that is qualified already is
+// refused: qualified twice, it would name another, new resource.
 func Name(t, n string) (string, error) {
+	if Owner(n) != Default {
+		return "", fmt.Errorf("name %q is reserved: leave out the prefix ktn-TENANT--", n)
+	}
 	s := Prefix(t) + n
 	if !Valid(t) || !label.MatchString(n) || !label.MatchString(s) || Owner(s) != t {
 		return "", fmt.Errorf("invalid tenant or resource name, or qualified name exceeds 63 characters")

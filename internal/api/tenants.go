@@ -1,8 +1,12 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/savana-id/kontiner/internal/ca"
 	"github.com/savana-id/kontiner/internal/manifest"
@@ -48,6 +52,7 @@ func (s *Server) inTenant(h func(http.ResponseWriter, *http.Request, Identity), 
 			}
 		}
 		id.Tenant = t
+		w = tenantWriter{w, tenant.Prefix(t)}
 		if q := r.URL.Query(); q.Get("box") != "" {
 			name, err := tenant.Name(t, q.Get("box"))
 			if err != nil {
@@ -55,6 +60,11 @@ func (s *Server) inTenant(h func(http.ResponseWriter, *http.Request, Identity), 
 				return
 			}
 			q.Set("box", name)
+			r.URL.RawQuery = q.Encode()
+		}
+		// The ID of an instance begins with the name of its Box.
+		if q := r.URL.Query(); q.Get("instance") != "" {
+			q.Set("instance", tenant.Prefix(t)+q.Get("instance"))
 			r.URL.RawQuery = q.Encode()
 		}
 		if n := r.PathValue("name"); n != "" {
@@ -67,6 +77,57 @@ func (s *Server) inTenant(h func(http.ResponseWriter, *http.Request, Identity), 
 		}
 		h(w, r, id)
 	}
+}
+
+// tenantWriter carries the answer of a tenant route. writeJSON takes the
+// prefix of the tenant out of it, so a caller sees the names it gave itself,
+// and no handler can forget one.
+type tenantWriter struct {
+	http.ResponseWriter
+	prefix string
+}
+
+func (w tenantWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// ownText are the fields that hold the application's own text: the master
+// never writes a name there, so it stays as it is.
+var ownText = map[string]bool{"line": true, "env": true, "configEnv": true, "files": true,
+	"configFiles": true, "command": true, "args": true, "labels": true}
+
+// logical returns v with logical names, in messages too.
+func (w tenantWriter) logical(v any) any {
+	raw, err := json.Marshal(v)
+	if err != nil || !bytes.Contains(raw, []byte(w.prefix)) {
+		return v
+	}
+	var x any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&x) != nil {
+		return v
+	}
+	var walk func(any) any
+	walk = func(x any) any {
+		switch x := x.(type) {
+		case string:
+			return strings.ReplaceAll(x, w.prefix, "")
+		case []any:
+			for i := range x {
+				x[i] = walk(x[i])
+			}
+		case map[string]any:
+			out := make(map[string]any, len(x))
+			for k, e := range x {
+				if !ownText[k] {
+					e = walk(e)
+				}
+				out[strings.ReplaceAll(k, w.prefix, "")] = e
+			}
+			return out
+		}
+		return x
+	}
+	return walk(x)
 }
 
 func (s *Server) setQuota(w http.ResponseWriter, r *http.Request, id Identity) {
@@ -141,6 +202,11 @@ func scopeManifest(t string, b *manifest.Bundle) error {
 		}
 	}
 	for _, s := range b.Services {
+		// A port of every worker is shared by all tenants, and goes around
+		// the ingress controller.
+		if s.Spec.Type != "" {
+			return fmt.Errorf("Service %q: type %s is not allowed for a tenant: use an Ingress", s.Name, s.Spec.Type)
+		}
 		for i := range s.Spec.ShareWith {
 			if err := qualify(&s.Spec.ShareWith[i]); err != nil {
 				return err
@@ -161,8 +227,6 @@ func (s *Server) tenantVolumes(w http.ResponseWriter, r *http.Request, id Identi
 		if tenant.Owner(v.Name) != id.Tenant || v.Box != "" && !id.MayUseBox(v.Box) {
 			continue
 		}
-		_, v.Name = tenant.Split(v.Name)
-		_, v.Box = tenant.Split(v.Box)
 		items = append(items, v)
 	}
 	writeJSON(w, 200, ItemList[master.VolumeSummary]{Items: items})
@@ -177,7 +241,6 @@ func (s *Server) tenantInstances(w http.ResponseWriter, r *http.Request, id Iden
 	items := []master.InstanceSummary{}
 	for _, v := range all {
 		if id.MayUseBox(v.Box) {
-			_, v.Box = tenant.Split(v.Box)
 			items = append(items, v)
 		}
 	}
