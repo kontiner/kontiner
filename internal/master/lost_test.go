@@ -196,3 +196,26 @@ func TestNoReplacementRightAfterStart(t *testing.T) {
 		t.Errorf("%d repairs, want 1", n)
 	}
 }
+
+// Nor does it give up on an operation because all workers seem to be gone.
+func TestPlacementRightAfterStart(t *testing.T) {
+	for _, back := range []bool{true, false} {
+		l := lostLab(t, shop("1", 1, ""), 4000, 4000)
+		l.silent["a"], l.silent["b"] = true, true
+		l.now = l.now.Add(2 * time.Minute) // the master was down
+		l.m.started = l.now
+		id := l.apply("2", 3).ID
+		l.steps(HeartbeatGrace / 2)
+		if op, err := l.m.Operations.Get(id); err != nil || op.Phase.Terminal() {
+			t.Fatalf("before a worker could report: %s %s %v", op.Phase, op.Reason, err)
+		}
+		want := operation.Failed
+		if back {
+			l.silent["a"], l.silent["b"] = false, false
+			want = operation.Succeeded
+		}
+		if op := l.until(id, nil); op.Phase != want {
+			t.Errorf("workers back %v: %s %s", back, op.Phase, op.Reason)
+		}
+	}
+}

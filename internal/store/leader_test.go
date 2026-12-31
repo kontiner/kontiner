@@ -157,3 +157,53 @@ func TestLeaderEmbedded(t *testing.T) {
 		t.Errorf("%v %v", r, err)
 	}
 }
+
+// One that waits stays in the queue when its lease ends.
+func TestLeaseOfWaitingEnds(t *testing.T) {
+	srv, open := sharedEtcd(t)
+	a, b := open(), open()
+	lead(t, a, "a")
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	go func() { done <- b.Lead(ctx, "b", nil) }()
+	queue := func() []int64 { // the leases, first the leader's
+		r, err := srv.client.Get(ctx, leaderPrefix(a.prefix)+"/", append(clientv3.WithLastCreate(), clientv3.WithLimit(0), clientv3.WithSort(clientv3.SortByCreateRevision, clientv3.SortAscend))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, kv := range r.Kvs {
+			out = append(out, kv.Lease)
+		}
+		return out
+	}
+	wait := func(what string, ok func([]int64) bool) []int64 {
+		t.Helper()
+		for ctx.Err() == nil {
+			if q := queue(); ok(q) {
+				return q
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal(what)
+		return nil
+	}
+	old := wait("b does not wait", func(q []int64) bool { return len(q) == 2 })[1]
+	if _, err := srv.client.Revoke(ctx, clientv3.LeaseID(old)); err != nil {
+		t.Fatal(err)
+	}
+	wait("b does not wait again", func(q []int64) bool { return len(q) == 2 && q[1] != old })
+	select {
+	case err := <-done:
+		t.Fatalf("it stopped waiting: %v", err)
+	default:
+	}
+	a.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Put("node/x", []byte("1"), 0); err != nil {
+		t.Errorf("it leads and cannot write: %v", err)
+	}
+}

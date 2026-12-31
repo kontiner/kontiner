@@ -40,7 +40,7 @@ func newPublicEnv(t *testing.T) *publicEnv {
 	master.RevocationRefresh = 0 // see revocations at once
 	t.Cleanup(func() { master.RevocationRefresh = old })
 	ip := net.ParseIP("127.0.0.1") // the "public" IP clients dial in this test
-	certPEM, keyPEM, _, err := e.m.PublicServerCert(ip, time.Now())
+	certPEM, keyPEM, _, err := e.m.PublicServerCert(ip, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

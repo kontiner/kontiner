@@ -26,6 +26,21 @@ func (m *Master) silentNodes(nodes map[string]cluster.Node) map[string]bool {
 	return silent
 }
 
+// unheard reports whether this master began so recently that a node may only
+// seem silent: its last heartbeat went to the master before. That there is no
+// room is not final then.
+func (m *Master) unheard(nodes []cluster.Node, now time.Time) bool {
+	if now.Sub(m.started) > HeartbeatGrace {
+		return false
+	}
+	for _, n := range nodes {
+		if n.LastHeartbeat.Before(m.started) && n.Unhealthy(now, HeartbeatGrace) {
+			return true
+		}
+	}
+	return false
+}
+
 // withdrawn are the IDs of the instances that get no new traffic because
 // their node went silent: their last status still says ready, but the node
 // may be gone, or running and only cut off from the master.
