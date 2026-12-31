@@ -31,7 +31,7 @@ func Render(b *Bundle) ([]byte, error) {
 		if failed = n.Encode(spec); failed != nil {
 			return
 		}
-		dropEmptyScaling(&n)
+		dropFixedScaling(&n)
 		dropGlobalReplicas(&n)
 		failed = enc.Encode(struct {
 			APIVersion string     `yaml:"apiVersion"`
@@ -52,6 +52,9 @@ func Render(b *Bundle) ([]byte, error) {
 	}
 	for _, x := range b.Ingresses {
 		write(APIVersion, "Ingress", x.Name, x.Spec)
+	}
+	for _, x := range b.Autoscalers {
+		write(APIVersion, "Autoscaler", x.Name, x.Spec)
 	}
 	for _, x := range b.ExternalSecrets {
 		write(APIVersion, "ExternalSecret", x.Name, x.Spec)
@@ -105,6 +108,9 @@ func written(b *Bundle) *Bundle {
 	c.Workloads, c.CronJobs = nil, nil
 	for _, w := range b.Workloads {
 		w.Spec = strip(w.Spec)
+		if w.Spec.Scaling.Mode == "manual" {
+			w.Spec.Scaling = Scaling{} // the same, see dropFixedScaling
+		}
 		c.Workloads = append(c.Workloads, w)
 	}
 	for _, j := range b.CronJobs {
@@ -114,18 +120,18 @@ func written(b *Bundle) *Bundle {
 	return &c
 }
 
-// dropEmptyScaling removes "scaling: {mode: ""}", which a workload that sets
-// no scaling is encoded with.
-func dropEmptyScaling(n *yaml.Node) {
+// dropFixedScaling removes "scaling: {mode: ""}", which a workload that sets no
+// scaling is encoded with, and mode manual, which an apply records for it.
+func dropFixedScaling(n *yaml.Node) {
 	if n.Kind != yaml.MappingNode {
 		return
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k, v := n.Content[i].Value, n.Content[i+1]
 		if k == "job" {
-			dropEmptyScaling(v)
+			dropFixedScaling(v)
 		}
-		if k == "scaling" && v.Kind == yaml.MappingNode && len(v.Content) == 2 && v.Content[0].Value == "mode" && v.Content[1].Value == "" {
+		if k == "scaling" && v.Kind == yaml.MappingNode && len(v.Content) == 2 && v.Content[0].Value == "mode" && (v.Content[1].Value == "" || v.Content[1].Value == "manual") {
 			n.Content = append(n.Content[:i:i], n.Content[i+2:]...)
 			return
 		}

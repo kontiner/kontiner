@@ -215,8 +215,8 @@ const (
 	DefaultTargetCPUUtilization = 0.7
 )
 
-// Scaling selects one scaling mode. With no mode, a workload scales
-// horizontally by default (see WorkloadSpec.Autoscale).
+// Scaling is the scaling key of a Workload, which the kind Autoscaler
+// replaces: it is still accepted, with a warning.
 type Scaling struct {
 	Mode                 string  `yaml:"mode" json:"mode"` // manual, horizontal, verticalRecommend
 	MinReplicas          int     `yaml:"minReplicas,omitempty" json:"minReplicas,omitempty"`
@@ -224,14 +224,16 @@ type Scaling struct {
 	TargetCPUUtilization float64 `yaml:"targetCPUUtilization,omitempty" json:"targetCPUUtilization,omitempty"`
 }
 
-// Autoscale returns the workload's horizontal scaling with its defaults
-// filled in, and whether the workload scales horizontally.
+// Autoscale returns the horizontal scaling that the scaling key gives the
+// workload, with its defaults filled in, and whether there is any.
+// Bundle.Autoscale also knows the Autoscalers of the Box.
 //
 // Mode horizontal scales; manual and verticalRecommend do not. With no mode,
 // a workload that sets minReplicas, maxReplicas, or targetCPUUtilization
-// scales, and so, by default, does one that can: stateless (no volumes),
-// with a CPU request, and at least one replica. Set mode manual to keep a
-// fixed count.
+// scales. One that sets nothing scales too if it can (stateless, with a CPU
+// request, and at least one replica), but only a Box that was last applied to
+// an older master has such a workload: an apply records mode manual for it
+// (Bundle.WithoutDefaultScaling).
 //
 // Defaults: minReplicas 1, targetCPUUtilization 0.7, and maxReplicas 2, or
 // replicas or minReplicas when that is higher.
@@ -398,7 +400,7 @@ func (s WorkloadSpec) StopTime() time.Duration {
 
 // Warnings name what is allowed in b but likely not wanted.
 func Warnings(b *Bundle) []string {
-	var out []string
+	out := scalingWarnings(b)
 	for _, w := range b.Workloads {
 		if w.Spec.Readiness != nil {
 			continue
@@ -568,7 +570,7 @@ func (o Object) Group() string { g, _, _ := strings.Cut(o.APIVersion, "/"); retu
 // BuiltinKind reports whether kind is one of Kontiner's own kinds.
 func BuiltinKind(kind string) bool {
 	switch kind {
-	case "Box", "Volume", "Workload", "Service", "Ingress", "CronJob", "ExternalSecret", "ExternalConfig":
+	case "Box", "Volume", "Workload", "Service", "Ingress", "CronJob", "Autoscaler", "ExternalSecret", "ExternalConfig":
 		return true
 	}
 	return false
@@ -616,6 +618,7 @@ type Bundle struct {
 	Services        []Named[ServiceSpec]        `json:"services,omitempty"`
 	Ingresses       []Named[IngressSpec]        `json:"ingresses,omitempty"`
 	CronJobs        []Named[CronJobSpec]        `json:"cronJobs,omitempty"`
+	Autoscalers     []Named[AutoscalerSpec]     `json:"autoscalers,omitempty"`
 	ExternalSecrets []Named[ExternalSecretSpec] `json:"externalSecrets,omitempty"`
 	ExternalConfigs []Named[ExternalConfigSpec] `json:"externalConfigs,omitempty"`
 	// Objects are the documents of plugin kinds, in manifest order.
@@ -820,10 +823,15 @@ func Parse(r io.Reader) (*Bundle, error) {
 			if decodeSpec(&s) {
 				b.CronJobs = append(b.CronJobs, Named[CronJobSpec]{h.Metadata.Name, s})
 			}
+		case "Autoscaler":
+			var s AutoscalerSpec
+			if decodeSpec(&s) {
+				b.Autoscalers = append(b.Autoscalers, Named[AutoscalerSpec]{h.Metadata.Name, s})
+			}
 		case "Volume":
 			p.add(where, "a Volume has no document: list it as a Box member and apply creates it")
 		default:
-			p.add(where, "unknown kind %q (Box, Workload, Service, Ingress, CronJob, ExternalSecret, ExternalConfig)", h.Kind)
+			p.add(where, "unknown kind %q (Box, Workload, Service, Ingress, CronJob, Autoscaler, ExternalSecret, ExternalConfig)", h.Kind)
 		}
 	}
 	if box == nil && len(p.list) == 0 {
@@ -948,6 +956,9 @@ func validate(b *Bundle, p *problems) {
 			p.add(where, "CronJob %s and Workload %s share a name: their instances, logs, and DNS name would mix", c.Name, c.Name)
 		}
 	}
+	for _, a := range b.Autoscalers {
+		docs["Autoscaler/"+a.Name] = true
+	}
 	for key := range docs {
 		if !members[key] {
 			p.add(where, "%s has a document but is not a member", key)
@@ -965,6 +976,7 @@ func validate(b *Bundle, p *problems) {
 	for _, c := range b.CronJobs {
 		validateCronJob(c, members, p)
 	}
+	validateAutoscalers(b, p)
 	workloadPorts := map[string]map[int]bool{}
 	for _, w := range b.Workloads {
 		if w.Spec.Readiness != nil {
