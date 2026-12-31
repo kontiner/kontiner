@@ -453,6 +453,13 @@ type StatusReport struct {
 	Usage *cluster.NodeUsage `json:"usage,omitempty"`
 	// VolumeUsage is only sent when AssignmentList.VolumeUsage asks for it.
 	VolumeUsage map[string]cluster.VolumeUsage `json:"volumeUsage,omitempty"`
+	// Guarded, GuardError, and Refusing are only sent when
+	// AssignmentList.SelfStop is set. Guarded are the volumes whose instances
+	// this worker stops when it loses contact. Refusing are those in
+	// AssignmentList.Watch for which it answers their active node no more.
+	Guarded    []string `json:"guarded,omitempty"`
+	GuardError string   `json:"guardError,omitempty"`
+	Refusing   []string `json:"refusing,omitempty"`
 }
 
 func (s *Server) nodeStatus(w http.ResponseWriter, r *http.Request, id Identity) {
@@ -468,8 +475,13 @@ func (s *Server) nodeStatus(w http.ResponseWriter, r *http.Request, id Identity)
 	if !s.currentEpoch(w, rep.ControlPlaneEpoch) {
 		return
 	}
+	s.M.NoteContact(name)
 	n, err := s.M.ReportStatus(name, cluster.Report{FenceEpoch: rep.FenceEpoch, AgentVersion: rep.AgentVersion, Address: rep.Address,
-		FreeDiskBytes: rep.FreeDiskBytes, DiskPressure: rep.DiskPressure, At: s.now(), Volumes: rep.Volumes, Features: rep.Features, Usage: rep.Usage, VolumeUsage: rep.VolumeUsage})
+		FreeDiskBytes: rep.FreeDiskBytes, DiskPressure: rep.DiskPressure, At: s.now(), Volumes: rep.Volumes, Features: rep.Features, Usage: rep.Usage, VolumeUsage: rep.VolumeUsage,
+		Guarded: rep.Guarded, GuardError: rep.GuardError})
+	if err == nil {
+		s.M.NoteRefusing(name, rep.Refusing, s.now())
+	}
 	if err != nil {
 		fromError(w, err)
 		return
