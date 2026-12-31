@@ -37,4 +37,9 @@ func TestSystemdReadyNotification(t *testing.T) {
 	if err != nil || string(message[:n]) != "READY=1" {
 		t.Fatalf("notification %q, error %v", message[:n], err)
 	}
+	extendSystemdStop() // although the variable is gone by now
+	n, _, err = conn.ReadFromUnix(message[:])
+	if err != nil || string(message[:n]) != "EXTEND_TIMEOUT_USEC=10000000" {
+		t.Fatalf("second notification %q, error %v", message[:n], err)
+	}
 }

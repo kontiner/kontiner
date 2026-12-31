@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/savana-id/kontiner/internal/agent"
 	"github.com/savana-id/kontiner/internal/cluster"
 	"github.com/savana-id/kontiner/internal/hoststat"
+	"github.com/savana-id/kontiner/internal/master"
 	"github.com/savana-id/kontiner/internal/podnet"
 	"github.com/savana-id/kontiner/internal/quantity"
 	"github.com/savana-id/kontiner/internal/version"
@@ -203,6 +205,32 @@ func runConnected(ctx context.Context, m *agent.Master, dataDir, advertise strin
 				s.Volumes.Quotas = &volume.Quotas{Log: stdout}
 				s.Mover = &agent.Mover{Store: *moves.Store, Snap: moves.Snap, Node: m.Node, API: m, Log: stdout}
 				s.Standby = &agent.Standby{Store: *moves.Store, Snap: moves.Snap, Node: m.Node, API: m, Log: stdout}
+				if pn != nil {
+					dog := &worker.Watchdog{Dir: dataDir, Timeout: master.WatchdogTime}
+					// The instances of the agent before are gone by now.
+					if err := dog.Release(); err != nil {
+						fmt.Fprintf(stdout, "worker: stop the watchdog of an earlier run: %v\n", err)
+					}
+					g := &agent.Guard{Exec: ex, Store: *moves.Store, Dog: dog, TLS: m.TLS(), Dial: podnet.MarkedDial, Log: stdout,
+						Ending: extendSystemdStop}
+					s.Guard = g
+					done := make(chan struct{})
+					gctx, cancel := context.WithCancel(ctx)
+					go func() { defer close(done); g.Run(gctx) }()
+					defer func() { cancel(); <-done }() // it stops what it guards first
+					go func() {
+						for ctx.Err() == nil { // the first list brings the address
+							if gw := pn.Gateway(); gw.IsValid() {
+								g.ServeOn(ctx, netip.AddrPortFrom(gw, master.GuardPort).String())
+								return
+							}
+							select {
+							case <-ctx.Done():
+							case <-time.After(time.Second):
+							}
+						}
+					}()
+				}
 			}
 		}
 	}

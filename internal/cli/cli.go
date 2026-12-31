@@ -388,6 +388,8 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		w.OnReady = notifySystemdReady
 	}
 	go func() { agentErr <- w.Run(ctx, stdout) }()
+	// Both end before the process does: the sync loop may have instances to
+	// stop first.
 	select {
 	case err = <-syncErr:
 		stop()
@@ -395,8 +397,12 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	case err = <-bootErr:
 		stop()
 		<-agentErr
+		<-syncErr
 	case err = <-agentErr:
 		stop()
+		if serr := <-syncErr; err == nil {
+			err = serr
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
