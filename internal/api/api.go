@@ -15,6 +15,8 @@
 //	GET  /api/v1/nodes/{name}/drain/preview operator                  what a drain would do; changes nothing
 //	POST /api/v1/nodes/{name}/drain/versions/{version} operator       drain only as the preview with that version showed
 //	POST /api/v1/nodes/{name}/fence        operator                   isolate a suspected-failed node
+//	GET  /api/v1/nodes/{name}/failover     operator                   what a failover of its volumes would do
+//	POST /api/v1/nodes/{name}/failover     operator                   give its volumes to their standby nodes
 //	POST /api/v1/nodes/{name}/unfence      operator                   with stop evidence (stays cordoned)
 //	GET  /api/v1/restore-hold              operator                   hold after a control-plane restore
 //	POST /api/v1/restore-hold/release      operator                   lift it (force: despite conflicts)

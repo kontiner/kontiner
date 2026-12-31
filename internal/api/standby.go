@@ -41,8 +41,10 @@ type StandbyPeer struct {
 
 // StandbyResult is how a copy ended on the standby node.
 type StandbyResult struct {
-	Copy  string `json:"copy"`
-	Error string `json:"error,omitempty"`
+	Copy string `json:"copy"`
+	// Promotion: this is about making the volume from the copy, which failed.
+	Promotion bool   `json:"promotion,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // StandbyLeftRequest names the volumes that a worker has copies of without a
@@ -345,6 +347,14 @@ func (s *Server) standbyResult(w http.ResponseWriter, r *http.Request, id Identi
 		return
 	}
 	vol := r.PathValue("volume")
+	if req.Promotion {
+		if err := s.M.RecordPromotion(vol, id.Name, req.Error); err != nil {
+			fromError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	s.standbys.mu.Lock()
 	t := s.standbys.running[vol]
 	s.standbys.mu.Unlock()
