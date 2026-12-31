@@ -169,9 +169,9 @@ For volumes that may not lose any write, a separate component based on DRBD, ins
 
 ## Gaps with Docker Swarm
 
-**Status: in progress.** [Applications that hang](#applications-that-hang) are built and tested on the branch `feat/hung-applications`, not merged. The rest is designed, not built. In the order to work on them. A lost node is [above](#when-a-node-is-lost).
+**Status: in progress.** [Applications that hang](#applications-that-hang) and [more than one Traefik](#an-entrance-that-survives-a-lost-node) are built and tested on the local branch `work/todo`, not merged. The rest is designed, not built. In the order to work on them. A lost node is [above](#when-a-node-is-lost).
 
-1. [ ] [More than one Traefik](#an-entrance-that-survives-a-lost-node)
+1. [x] [More than one Traefik](#an-entrance-that-survives-a-lost-node)
 2. [x] [Applications that hang](#applications-that-hang)
 3. [ ] [Several masters](#several-masters)
 4. [ ] [Choosing nodes in a manifest](#choosing-nodes)
@@ -189,17 +189,21 @@ Internet ── public IP on the router ── NAT, ports 80 and 443 ── virt
                                               Traefik A       Traefik B       Traefik C
 ```
 
-- [ ] **On one's own network:** a virtual IP in the LAN with VRRP, for example with keepalived. The holder announces itself every second. When that stops for about three seconds, another node takes the address and tells the LAN with a gratuitous ARP. The router, for example a MikroTik, forwards to the virtual IP and needs no change.
+- [x] **On one's own network:** a virtual IP in the LAN with VRRP, for example with keepalived. The holder announces itself every second. When that stops for about three seconds, another node takes the address and tells the LAN with a gratuitous ARP. The router, for example a MikroTik, forwards to the virtual IP and needs no change.
 - **What it needs:** the nodes are in one LAN segment, and the host firewall lets VRRP through between them.
 - **Give the address up when Traefik is down too,** not only when the host is. The check looks at the Traefik on the same node.
 - **At a hosting provider** an address often cannot move like this. Use the provider's floating IP or load balancer.
 - **The router is still a single point.** That is outside Kontiner, and the guide should say so.
 
-Kontiner needs these changes first:
+- [x] Tried on two VMs with keepalived ([guide](docs/networking.md#an-entrance-that-survives-a-lost-node)), one run each with a new connection every 50 ms. The address moved within 2.3 seconds when its node lost power, and when only its Traefik was killed while the master was down.
 
-- [ ] **More nodes for Traefik.** System Boxes run only on `master-worker-node`, and a cluster can have only one such node. Let an operator name other workers that may run Traefik.
-- [ ] **Confirmed routes per Traefik.** The master keeps one number for the routes that Traefik has loaded, so the first Traefik to confirm would count for all. It must wait for every one that is alive, also for [updates without failed requests](docs/deploy-box.md#how-a-rollout-works).
-- [ ] **A Traefik that starts while the master is down** has no routes. Keep the last ones on its node.
+Kontiner needed these changes first:
+
+- [x] **More nodes for Traefik.** System Boxes run only on `master-worker-node`, and a cluster can have only one such node. An operator now names other workers that may run Traefik (`kt node ingress`).
+- [x] **Confirmed routes per Traefik.** The master kept one number for the routes that Traefik has loaded, so the first Traefik to confirm would have counted for all. It now waits for every one that is alive, also for [updates without failed requests](docs/deploy-box.md#how-a-rollout-works).
+- [x] **A Traefik without routes gets no traffic.** It is ready only once it has loaded them, so the address does not move to it.
+- [x] **Updates of Traefik without a gap.** The new one starts beside the old one on each node: 1 of 497 requests failed, against 56 of 596 before.
+- **No stored routes on the nodes,** as this plan had it. Workers start nothing while the master is down, so no Traefik would use them. That belongs to [several masters](#several-masters).
 
 ### Applications that hang
 
@@ -213,10 +217,9 @@ An instance whose process ends is replaced. One that ran and no longer answered 
 
 ### Several masters
 
-Today there is one. While it is down, applications keep running, but nothing can be deployed, scaled, or repaired. [The master guide](docs/setup-master.md#ha-optional) reads as if several masters already worked.
+Today there is one. While it is down, applications keep running, but nothing can be deployed, scaled, or repaired.
 
-- [ ] **Correct that guide first.**
-
+- [x] **Correct the master guide,** which read as if several masters already worked. It now says [what one master means](docs/setup-master.md#one-master-per-cluster).
 - [ ] **Three or five masters,** each with embedded etcd, form one etcd cluster. Three survive the loss of one. One master stays the default.
 - [ ] **Every master answers the API.** Workers and `kt` know all addresses and try the next one, so no shared address is needed.
 - [ ] **One leader runs the controllers and the scheduler.** It holds a lease in etcd. When it is lost, the lease ends after a few seconds and another master takes over. Each write of the leader must fail once its lease has ended, so that an old leader that was only slow cannot act beside the new one.
