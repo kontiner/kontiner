@@ -37,20 +37,43 @@ func belongs(req scheduler.Request, n cluster.Node) bool {
 	return ok
 }
 
-// placeFor limits req to the nodes for the Box. all are the instances there
-// are: two ingress controllers cannot share the host ports of a node.
-func placeFor(req *scheduler.Request, box, workload string, nodes []cluster.Node, all map[string]Assignment) {
+// placeFor limits req to the nodes for the Box.
+func placeFor(req *scheduler.Request, box string, nodes []cluster.Node) {
 	p := placement(box, nodes)
 	req.SystemOnly, req.IngressOnly = p.SystemOnly, p.IngressOnly
-	if box != IngressBox || workload != IngressWorkload {
+}
+
+// oneIngressPerNode keeps req off the nodes that have an ingress controller of
+// this revision: a second one would serve the same host ports. One that is
+// being replaced does not count, because the new one starts beside it.
+func oneIngressPerNode(req *scheduler.Request, box string, w manifest.Named[manifest.WorkloadSpec], all map[string]Assignment) {
+	if box != IngressBox || w.Name != IngressWorkload {
 		return
 	}
 	req.OnePerNode, req.Taken = true, map[string]bool{}
 	for _, a := range all {
-		if a.Box == box && a.Workload == workload {
+		if a.Box == box && a.Workload == w.Name && !a.retiring() && !a.Replace && currentFor(a, w) {
 			req.Taken[a.Node] = true
 		}
 	}
+}
+
+// coveredFirst puts the instances first that a ready one of cur has taken over
+// from on the same node, so that no node goes without during an update.
+func coveredFirst(old, cur []Assignment, nodes map[string]cluster.Node) {
+	covered := map[string]bool{}
+	for _, a := range cur {
+		covered[a.Node] = covered[a.Node] || ready(a, nodes)
+	}
+	slices.SortStableFunc(old, func(a, b Assignment) int {
+		switch {
+		case covered[a.Node] == covered[b.Node]:
+			return 0
+		case covered[a.Node]:
+			return -1
+		}
+		return 1
+	})
 }
 
 // SetIngressNode records whether the ingress controller may run on a node, and

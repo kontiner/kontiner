@@ -929,6 +929,9 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 		keep = append(keep, a)
 	}
 	old = keep
+	if rec.Name == IngressBox {
+		coveredFirst(old, cur, nodes)
+	}
 	// Retire ready old instances while availability (ready instances, never
 	// counting stopping ones) stays at or above replicas-maxUnavailable.
 	for len(old) > 0 && readyCur+readyOld-1 >= minAvailable {
@@ -1003,7 +1006,8 @@ func (m *Master) place(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], c
 	if err != nil {
 		return mem, "", false, err
 	}
-	placeFor(&req, rec.Name, w.Name, list, fresh)
+	placeFor(&req, rec.Name, list)
+	oneIngressPerNode(&req, rec.Name, w, fresh)
 	fit := withAllocations(list, fresh)
 	if wait, failure, err := m.provisionVolumes(rec, req, fit, now); err != nil {
 		return mem, "", false, err

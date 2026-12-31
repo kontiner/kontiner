@@ -24,7 +24,7 @@ spec:
   image: registry.lab.example/traefik:1
   replicas: 1
   scaling: {mode: manual}
-  rollout: {maxSurge: 0, maxUnavailable: 1}
+  rollout: {maxSurge: 1, maxUnavailable: 0}
   resources: {requests: {cpu: 100m, memory: 64Mi}}
 ---
 apiVersion: kontiner.io/v1alpha1
@@ -148,7 +148,7 @@ func TestIngressNodes(t *testing.T) {
 	}
 }
 
-// An update replaces one Traefik at a time.
+// An update starts the new Traefik beside the old one: no node goes without.
 func TestIngressUpdatesInTurn(t *testing.T) {
 	l := ingressLab(t)
 	if _, err := l.m.SetIngressNode("a", true, "ops/alice"); err != nil {
@@ -157,8 +157,14 @@ func TestIngressUpdatesInTurn(t *testing.T) {
 	l.settleSteps(12)
 	doc := strings.NewReplacer("traefik:1", "traefik:2", "replicas: 1", "replicas: 2").Replace(traefikBox)
 	op := l.until(l.applyDoc(doc).ID, func() {
-		if _, ready, _ := l.count(); ready < 1 {
-			t.Errorf("no Traefik is ready")
+		for _, name := range []string{cluster.SystemWorkerName, "a"} {
+			p, err := l.m.NetworkPlan(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.HostPorts) != 1 || len(p.HostPorts[0].Endpoints) == 0 {
+				t.Errorf("%s has no Traefik: %+v", name, p.HostPorts)
+			}
 		}
 	})
 	if op.Phase != operation.Succeeded || l.traefiks() != cluster.SystemWorkerName+" a" {

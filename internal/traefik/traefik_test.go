@@ -43,8 +43,8 @@ func TestManifest(t *testing.T) {
 	if FileContent(*b, KeyFile) != "KEY" || FileContent(*b, CAFile) != "CA" {
 		t.Error("identity files not mounted")
 	}
-	if w := b.Workloads[0].Spec; w.Rollout.Surge() != 0 || w.Rollout.Unavailable() != 1 {
-		t.Errorf("one Traefik owns the host ports: rollout %+v", w.Rollout)
+	if w := b.Workloads[0].Spec; w.Rollout.Surge() != 1 || w.Rollout.Unavailable() != 0 {
+		t.Errorf("the new Traefik must start before the old one stops: rollout %+v", w.Rollout)
 	}
 
 	o := opts()

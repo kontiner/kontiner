@@ -86,6 +86,7 @@ const (
 const (
 	GenerationMiddleware = "kontiner-generation"
 	GenerationHeader     = "X-Kontiner-Generation"
+	generationPath       = "/api/http/middlewares/" + GenerationMiddleware + "@http"
 )
 
 // ConfigPath is the master route Traefik polls.
@@ -157,10 +158,13 @@ func Manifest(o Options) ([]byte, error) {
 				{Path: StaticConfig, Content: staticConfig(strings.TrimSuffix(o.MasterURL, "/"))},
 				{Path: CAFile, Content: o.CA}, {Path: CertFile, Content: o.Cert}, {Path: KeyFile, Content: o.Key},
 			},
-			Readiness: &manifest.Probe{Path: "/ping", Port: APIPort},
-			// One Traefik owns the host ports of its node: stop the old one
-			// first. The master sets the number, by the nodes for it.
-			Rollout:          manifest.Rollout{MaxSurge: ptr(0), MaxUnavailable: ptr(1)},
+			// Ready once it has routes: one that starts while the master is
+			// down would answer every request with 404.
+			Readiness: &manifest.Probe{Path: generationPath, Port: APIPort},
+			// The agent holds the host ports and sends new connections to
+			// the new Traefik once it is ready, so the old one stops last.
+			// The master sets the number, by the nodes for it.
+			Rollout:          manifest.Rollout{MaxSurge: ptr(1), MaxUnavailable: ptr(0)},
 			Scaling:          manifest.Scaling{Mode: "manual"},
 			ProgressDeadline: "10m",
 		}),
@@ -390,5 +394,5 @@ func LoadedGeneration(body []byte) (uint64, error) {
 // GenerationURL is where the agent reads the loaded generation from a
 // Traefik instance at ip.
 func GenerationURL(ip string) string {
-	return "http://" + ip + ":" + strconv.Itoa(APIPort) + "/api/http/middlewares/" + GenerationMiddleware + "@http"
+	return "http://" + ip + ":" + strconv.Itoa(APIPort) + generationPath
 }

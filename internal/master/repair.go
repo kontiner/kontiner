@@ -213,7 +213,8 @@ func (m *Master) replaceable(rec BoxRecord, gone []Assignment, all map[string]As
 				return false, err
 			}
 			req.Now, req.HeartbeatGrace = now, HeartbeatGrace
-			placeFor(&req, rec.Name, w.Name, list, all)
+			placeFor(&req, rec.Name, list)
+			oneIngressPerNode(&req, rec.Name, w, all)
 			if len(scheduler.Schedule(req, 1, fit).Placements) > 0 {
 				return true, nil
 			}
