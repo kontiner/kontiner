@@ -327,7 +327,7 @@ func (n *Network) syncFirewallLocked(ctx context.Context) error {
 		return nil
 	}
 	boxes, ingress, shared, names := n.effectiveViewLocked()
-	f := Firewall{ClusterCIDR: n.plan.ClusterCIDR, Subnet: n.plan.Subnet, Boxes: boxes, Ingress: ingress, Shared: shared, KernelPorts: n.portMode != NodePortProxy}
+	f := Firewall{ClusterCIDR: n.plan.ClusterCIDR, Subnet: n.plan.Subnet, Boxes: boxes, Ingress: ingress, Shared: shared, Platform: n.plan.Platform, KernelPorts: n.portMode != NodePortProxy}
 	for _, peer := range n.plan.Peers {
 		f.Peers = append(f.Peers, peer.Address)
 	}

@@ -65,6 +65,24 @@ type Plan struct {
 	Shared []SharedService `json:"shared,omitempty"`
 	// SharedUDP are the shared Services with protocol udp.
 	SharedUDP []SharedService `json:"sharedUDP,omitempty"`
+	// Platform are IPv4 addresses or networks of the platform itself: the
+	// masters, and what the operator added. Tenants reach only port 443 there.
+	Platform []string `json:"platform,omitempty"`
+}
+
+// ParsePlatform reads an entry of Plan.Platform.
+func ParsePlatform(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		var a netip.Addr
+		if a, err = netip.ParseAddr(s); err == nil {
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+	}
+	if err != nil || !p.Addr().Is4() || p != p.Masked() {
+		return netip.Prefix{}, fmt.Errorf("%q is not an IPv4 address or network, such as 203.0.113.10 or 203.0.113.0/28", s)
+	}
+	return p, nil
 }
 
 // AllBoxes in SharedService.Clients shares a Service with every Box.
@@ -149,6 +167,11 @@ func (p Plan) Validate() error {
 		}
 		if a, err := netip.ParseAddr(peer.Address); err != nil || !a.Is4() || cluster.Contains(a) {
 			return fmt.Errorf("peer %s address %q: want an IPv4 host address outside %s", peer.Node, peer.Address, p.ClusterCIDR)
+		}
+	}
+	for _, a := range p.Platform {
+		if _, err := ParsePlatform(a); err != nil {
+			return fmt.Errorf("platform address: %w", err)
 		}
 	}
 	for name, ips := range p.Names {

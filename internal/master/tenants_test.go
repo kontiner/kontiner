@@ -2,6 +2,8 @@ package master
 
 import (
 	"errors"
+	"net"
+	"slices"
 	"testing"
 
 	"github.com/savana-id/kontiner/internal/manifest"
@@ -76,5 +78,21 @@ func TestTenantCapacity(t *testing.T) {
 	st, err := l.m.Tenant("red")
 	if err != nil || st.Used.CPUMillis != 700 || st.Used.MemBytes != 128<<20 {
 		t.Fatal(st, err)
+	}
+}
+
+func TestPlatformAddresses(t *testing.T) {
+	l := newLab(t, node("a", 8000))
+	got := l.m.SetPlatform([]string{"198.51.100.0/28", "203.0.113.5"}, []Address{
+		NewAddress("one", []string{"203.0.113.5", "127.0.0.1", "master.example.com"}, "10.0.0.9:9433", net.ParseIP("203.0.113.6"), ":443"),
+		{Name: "two", API: "203.0.113.7:9433", Public: "[2001:db8::1]:9443"},
+	})
+	want := []string{"198.51.100.0/28", "203.0.113.5/32", "203.0.113.6/32", "203.0.113.7/32"}
+	if !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	p, err := l.m.NetworkPlan("a")
+	if err != nil || !slices.Equal(p.Platform, want) || p.Validate() != nil {
+		t.Fatal(p.Platform, err, p.Validate())
 	}
 }

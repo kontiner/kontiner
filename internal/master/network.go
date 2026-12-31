@@ -3,6 +3,7 @@ package master
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"sort"
@@ -73,6 +74,36 @@ func (m *Master) NodeSubnet(node string) (string, error) {
 	}
 }
 
+// SetPlatform names the addresses of the platform itself, which tenants reach
+// only on port 443: extra, from the operator, and those of the masters. It
+// returns them. A name that is not an IPv4 address is left out: instances have
+// no IPv6, and what a DNS name stands for can change.
+func (m *Master) SetPlatform(extra []string, masters []Address) []string {
+	out := []string{}
+	for _, a := range extra {
+		if p, err := podnet.ParsePlatform(a); err == nil {
+			out = append(out, p.String())
+		}
+	}
+	for _, a := range masters {
+		hosts := slices.Clone(a.Hosts)
+		for _, hostport := range []string{a.API, a.Public} {
+			if h, _, err := net.SplitHostPort(hostport); err == nil {
+				hosts = append(hosts, h)
+			}
+		}
+		for _, h := range hosts {
+			if ip, err := netip.ParseAddr(h); err == nil && ip.Unmap().Is4() {
+				out = append(out, netip.PrefixFrom(ip.Unmap(), 32).String())
+			}
+		}
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	m.platform.Store(&out)
+	return out
+}
+
 // NetworkPlan is what node needs to wire its instances.
 func (m *Master) NetworkPlan(node string) (podnet.Plan, error) {
 	subnet, err := m.NodeSubnet(node)
@@ -80,6 +111,9 @@ func (m *Master) NetworkPlan(node string) (podnet.Plan, error) {
 		return podnet.Plan{}, err
 	}
 	p := podnet.Plan{ClusterCIDR: m.ClusterCIDR(), Subnet: subnet, Names: map[string][]string{}, Boxes: map[string][]string{}}
+	if a := m.platform.Load(); a != nil {
+		p.Platform = *a
+	}
 	subnets, err := m.KV.List("netsubnet/")
 	if err != nil {
 		return p, err

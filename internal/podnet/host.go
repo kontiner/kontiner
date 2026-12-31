@@ -64,6 +64,7 @@ type Firewall struct {
 	Boxes       map[string][]string // Box -> its instances' addresses, cluster-wide
 	Ingress     *IngressAccess      // the ingress controller's way to the backends
 	Shared      []SharedService     // Services other Boxes may reach
+	Platform    []string            // addresses of the platform itself (Plan.Platform)
 	KernelPorts bool                // the kernel forwards NodePorts to instances
 }
 
@@ -86,7 +87,11 @@ func (f Firewall) key() string { return Ruleset(f) }
 //   - other workers reach this worker's instances (NodePort proxy hops),
 //     directly or through the IP-in-IP tunnel, which accepts packets only
 //     from them;
-//   - instances reach other networks through masquerade;
+//   - instances reach other networks through masquerade; those of a tenant
+//     do not reach private networks, workers, port 25 of anyone, or the
+//     platform's own addresses except on port 443;
+//   - instances have no IPv6: what they send over it, which is link-local, is
+//     dropped, since the rules above know only their IPv4 addresses;
 //   - connections the kernel forwards from a NodePort reach instances, if
 //     it does (KernelPorts);
 //   - nothing else opens connections to instances: not this host (except
@@ -114,9 +119,15 @@ func Ruleset(f Firewall) string {
 			}
 			fmt.Fprintf(&input, "\t\tip saddr @box%d ct direction original drop\n", i)
 			fmt.Fprintf(&egress, "\t\tip saddr @box%[1]d ct direction original ip daddr @peers drop\n\t\tip saddr @box%[1]d ct direction original ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 } drop\n", i)
+			if len(f.Platform) > 0 {
+				fmt.Fprintf(&egress, "\t\tip saddr @box%[1]d ct direction original ip daddr @platform meta l4proto != tcp drop\n\t\tip saddr @box%[1]d ct direction original ip daddr @platform tcp dport != 443 drop\n", i)
+			}
 		}
 		fmt.Fprintf(&sets, "\tset box%d {\n\t\ttype ipv4_addr\n\t\tcomment \"box %s\"\n\t\telements = { %s }\n\t}\n", i, b, strings.Join(ips, ", "))
 		fmt.Fprintf(&sameBox, "\t\tip saddr @box%d ip daddr @box%d accept\n", i, i)
+	}
+	if egress.Len() > 0 && len(f.Platform) > 0 {
+		fmt.Fprintf(&sets, "\tset platform {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t\tcomment \"addresses of the platform\"\n\t\telements = { %s }\n\t}\n", strings.Join(slices.Compact(slices.Sorted(slices.Values(f.Platform))), ", "))
 	}
 	if in := f.Ingress; in != nil && len(in.Sources) > 0 && len(in.Backends) > 0 {
 		src := slices.Compact(slices.Sorted(slices.Values(in.Sources)))
@@ -173,6 +184,7 @@ table inet kontiner {
 %[5]s	chain input {
 		type filter hook input priority filter; policy accept;
 		meta l4proto 4 ip saddr != @peers drop # IP-in-IP (not "ipip": that name is protocol 94)
+		iifname "%[9]s" meta nfproto ipv6 drop
 %[10]s	}
 	chain forward {
 		type filter hook forward priority filter; policy accept;
