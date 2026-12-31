@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -79,6 +80,30 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer m.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ready := func() error { return nil }
+	if *systemd {
+		ready = sync.OnceValue(notifySystemdReady)
+	}
+	// Waiting for its turn is a good state too: do not let systemd end it. A
+	// lease that this master itself left behind in a crash ends before that.
+	waited := time.AfterFunc(store.LeaderTTL+5*time.Second, func() {
+		if err := ready(); err != nil {
+			fmt.Fprintln(stderr, err)
+		}
+	})
+	err = m.Lead(ctx, names[0], func(leader string) {
+		fmt.Fprintf(stdout, "master %s leads: waiting to take over\n", leader)
+	})
+	waited.Stop()
+	if errors.Is(err, context.Canceled) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	tlsCfg, err := api.RenewingTLSConfig(m.CA, func(now time.Time) ([]byte, []byte, error) {
 		certPEM, keyPEM, issued, err := m.APIServerCert(names, now)
 		if issued {
@@ -115,8 +140,6 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 			IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -140,11 +163,9 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "kt master serve: --controller-workers must be at least 1")
 		return 2
 	}
-	if *systemd {
-		if err := notifySystemdReady(); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+	if err := ready(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	go (&master.Controller{M: m, Workers: *workers, Interval: *interval, Log: stderr}).Run(ctx)
 	fmt.Fprintf(stdout, "kontiner API listening on https://%s\n", ln.Addr())
@@ -160,6 +181,11 @@ func runMasterServe(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+	case <-m.Lost():
+		// Nothing it could still do would be stored: let another one work, and
+		// have systemd start this one again.
+		fmt.Fprintln(stderr, store.ErrNotLeader)
+		return 1
 	case <-ctx.Done():
 		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
