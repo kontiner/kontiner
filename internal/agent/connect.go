@@ -18,6 +18,8 @@ import (
 	"github.com/savana-id/kontiner/internal/logrelay"
 	"github.com/savana-id/kontiner/internal/worker"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -30,6 +32,7 @@ import (
 	"github.com/savana-id/kontiner/internal/api"
 	"github.com/savana-id/kontiner/internal/ca"
 	"github.com/savana-id/kontiner/internal/cluster"
+	"github.com/savana-id/kontiner/internal/masters"
 )
 
 // ClusterInfo is how a joined worker reaches its master, saved at join.
@@ -37,6 +40,8 @@ type ClusterInfo struct {
 	Server   string    `json:"server"`
 	NodeName string    `json:"nodeName"`
 	JoinedAt time.Time `json:"joinedAt"`
+	// Masters are the URLs of the others, if there are several.
+	Masters []string `json:"masters,omitempty"`
 }
 
 func clusterPath(dataDir string) string { return filepath.Join(dataDir, "cluster.json") }
@@ -367,27 +372,64 @@ func ConnectMaster(dataDir string) (*Master, error) {
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, errors.New("worker identity has no CA certificate")
 	}
-	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, Certificates: []tls.Certificate{pair}}}
-	return &Master{Server: info.Server, Node: info.NodeName, HTTP: &http.Client{Timeout: 30 * time.Second, Transport: tr, CheckRedirect: noRedirect}}, nil
+	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, Certificates: []tls.Certificate{pair}},
+		DialContext: dialMaster}
+	mt, err := masters.New(tr, info.Server, info.Masters, func(others []string) {
+		if err := saveMasters(dataDir, others); err != nil {
+			log.Printf("remember the other masters: %v", err)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Master{Server: info.Server, Node: info.NodeName, HTTP: &http.Client{Timeout: 30 * time.Second, Transport: mt, CheckRedirect: noRedirect}}, nil
+}
+
+// dialMaster finds out within 15 seconds that the host of an open connection
+// is gone.
+var dialMaster = (&net.Dialer{Timeout: 5 * time.Second,
+	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 5 * time.Second, Count: 2}}).DialContext
+
+func saveMasters(dataDir string, others []string) error {
+	info, err := LoadCluster(dataDir)
+	if err != nil {
+		return err
+	}
+	info.Masters = others
+	raw, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(clusterPath(dataDir), raw, 0o600)
 }
 
 // TLS is this worker's identity, and the CA of the cluster.
 func (m *Master) TLS() *tls.Config {
-	return m.HTTP.Transport.(*http.Transport).TLSClientConfig.Clone()
+	return m.HTTP.Transport.(*masters.Transport).TLSClientConfig.Clone()
 }
 
 func (m *Master) nodeURL(suffix string) string {
 	return m.Server + "/api/v1/nodes/" + url.PathEscape(m.Node) + suffix
 }
 
+// syncTimeout bounds each call of a sync. A master that is cut off or hangs
+// must not hold the worker for long: another one leads after about 12 seconds,
+// and without contact for LeaseTime the worker stops instances that fail over
+// by themselves.
+const syncTimeout = 5 * time.Second
+
 // ReportStatus sends the heartbeat.
 func (m *Master) ReportStatus(ctx context.Context, r api.StatusReport) error {
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
 	b, _ := json.Marshal(r)
 	return call(ctx, m.HTTP, http.MethodPost, m.nodeURL("/status"), b, nil)
 }
 
 // Assignments returns what this node must run.
 func (m *Master) Assignments(ctx context.Context) (api.AssignmentList, error) {
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
 	var l api.AssignmentList
 	err := call(ctx, m.HTTP, http.MethodGet, m.nodeURL("/assignments"), nil, &l)
 	if err == nil {
@@ -415,6 +457,8 @@ func (m *Master) InstanceMaterial(ctx context.Context, instance string, generati
 // ReportInstances sends instance statuses and returns those the master
 // rejected (the agent must stop them).
 func (m *Master) ReportInstances(ctx context.Context, r api.InstanceReport) (api.InstanceReportResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
 	b, _ := json.Marshal(r)
 	var res api.InstanceReportResult
 	err := call(ctx, m.HTTP, http.MethodPost, m.nodeURL("/instances"), b, &res)

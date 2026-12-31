@@ -211,10 +211,13 @@ func (e *EtcdKV) RemoveMember(who string) (Member, error) {
 	if ms[i].Self {
 		return Member{}, errors.New("this is the master that you ask: remove it on another one")
 	}
-	return ms[i], change(func(ctx context.Context) error {
+	if err := change(func(ctx context.Context) error {
 		_, err := e.client.MemberRemove(ctx, ms[i].ID)
 		return err
-	})
+	}); err != nil || ms[i].Name == "" {
+		return ms[i], err
+	}
+	return ms[i], e.forget(ms[i].Name)
 }
 
 // changeWait is longer than the 5 seconds for which etcd wants all members to
@@ -241,6 +244,11 @@ func change(do func(context.Context) error) error {
 func (e *EtcdKV) Leader() (string, error) {
 	ctx, cancel := e.ctx()
 	defer cancel()
+	return e.LeaderOf(ctx)
+}
+
+// LeaderOf is Leader with the caller's ctx.
+func (e *EtcdKV) LeaderOf(ctx context.Context) (string, error) {
 	r, err := e.client.Get(ctx, leaderPrefix(e.prefix)+"/", clientv3.WithFirstCreate()...)
 	if err != nil || len(r.Kvs) == 0 {
 		return "", wrap(err)

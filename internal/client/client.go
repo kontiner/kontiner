@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/savana-id/kontiner/internal/masters"
 )
 
 // Context is one saved API endpoint and identity.
@@ -199,9 +201,18 @@ func New(o Options) (*Client, error) {
 	// option to skip verification, no proxy, and no redirect is followed.
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13},
 		Proxy: nil, DialContext: dial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
-	hc := &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+	hc := &http.Client{CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 		return fmt.Errorf("the API redirected to %s: refused (the client never follows redirects)", req.URL.Redacted())
 	}}
+	path := o.ConfigPath
+	if path == "" {
+		path = DefaultConfigPath()
+	}
+	mt, err := masters.New(tr, o.Server, knownMasters(path, o.Server), func(others []string) { rememberMasters(path, o.Server, others) })
+	if err != nil {
+		return nil, err
+	}
+	hc.Transport = mt
 	return &Client{base: u.Scheme + "://" + u.Host, http: hc}, nil
 }
 
@@ -210,7 +221,7 @@ func New(o Options) (*Client, error) {
 // default is 30s.
 func (c *Client) WithResponseTimeout(d time.Duration) *Client {
 	hc := *c.http
-	if tr, ok := c.http.Transport.(*http.Transport); ok {
+	if tr, ok := c.http.Transport.(*masters.Transport); ok {
 		tr = tr.Clone()
 		tr.ResponseHeaderTimeout = d
 		hc.Transport = tr

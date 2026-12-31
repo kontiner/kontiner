@@ -235,17 +235,17 @@ Today there is one. While it is down, applications keep running, but nothing can
 
 - [x] **Correct the master guide,** which read as if several masters already worked. It now says [what one master means](docs/setup-master.md#one-master-per-cluster).
 - [x] **Three or five masters,** each with embedded etcd, form one etcd cluster ([how](docs/setup-master.md#several-masters)). Three survive the loss of one. One master stays the default, and a running one can grow into several. A new one has no vote until it has caught up, so one that never starts stops nothing. Tried on three hosts: with the leader killed, and with its network cut, another one led after about 12 seconds.
-- [ ] **Every master answers the API.** Workers and `kt` know all addresses and try the next one, so no shared address is needed.
-- [x] **One leader runs the controllers and the scheduler.** It holds a lease of 10 seconds in etcd. When it stops, another master takes over at once, and after a crash once the lease has ended. Every write of the leader is a transaction that also requires its lease, so an old leader that was only slow changes nothing, and it ends. Only the leader answers the API so far. It already protects two masters on one external etcd. A single master with its embedded etcd has no lease.
+- [x] **Every master answers the API.** Those that wait pass connections through to the leader, unread, whose certificate names them all. Workers and `kt` learn all addresses and try the next one, so no shared address is needed. Tried on three hosts: `kt` and the workers worked again 11 to 14 seconds after the leader was killed, cut off, or frozen, and a database with automatic failover kept running.
+- [ ] **Traefik, Prometheus, the portal, and the SDK** still know one address. While that master is down, Traefik keeps its routes and gets no new ones.
+- [x] **One leader runs the controllers and the scheduler.** It holds a lease of 10 seconds in etcd. When it stops, another master takes over at once, and after a crash once the lease has ended. Every write of the leader is a transaction that also requires its lease, so an old leader that was only slow changes nothing, and it ends. It also protects two masters on one external etcd. A single master with its embedded etcd has no lease.
 
-What stands in the way today:
+What stood in the way:
 
 - [x] Embedded etcd was built for one member. It can now be one of several, which talk over mutual TLS. Their certificates come from a CA of their own, because a member can change the whole state: no certificate of a worker or an operator gets in.
 - [x] The join tokens were a file on the master's disk. They are in etcd now, where a token works once even if two masters get it at the same time.
 - [x] The private keys of the CAs and the key that encrypts Secrets are files too, and each master needs them. `kt master keys request`, `export`, and `import` copy them, encrypted for the one new master. They never go through etcd.
-- Workers hear of changes through a feed in the memory of one master. Each master must follow etcd instead.
-- Moving a volume passes through the memory of one master, so both workers must reach the same one.
-- `kt` contexts and workers store one server address.
+- [x] Workers hear of changes through a feed in the memory of one master, and moving a volume passes through it too. That can stay: every connection ends at the leader.
+- [x] `kt` contexts and workers stored one server address.
 
 ### Choosing nodes
 

@@ -2,11 +2,13 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/savana-id/kontiner/internal/master"
 	"github.com/savana-id/kontiner/internal/store"
@@ -99,9 +101,20 @@ func listMembers(kv *store.EtcdKV, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	as, err := master.Addresses(ctx, kv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	api := map[string]string{}
+	for _, a := range as {
+		api[a.Name] = a.API
+	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	defer w.Flush()
-	fmt.Fprintln(w, "NAME\tETCD ADDRESS\tSTATE")
+	fmt.Fprintln(w, "NAME\tAPI ADDRESS\tETCD ADDRESS\tSTATE")
 	for _, m := range ms {
 		state := "Member"
 		switch {
@@ -112,7 +125,7 @@ func listMembers(kv *store.EtcdKV, stdout, stderr io.Writer) int {
 		case m.Name == leader || len(ms) == 1:
 			state = "Leads"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", cmp.Or(m.Name, "-"), cmp.Or(m.Address, "-"), state)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", cmp.Or(m.Name, "-"), cmp.Or(api[m.Name], "-"), cmp.Or(m.Address, "-"), state)
 	}
 	return 0
 }

@@ -58,9 +58,50 @@ func (e *EtcdKV) Lead(ctx context.Context, name string, waiting func(leader stri
 			}
 		}()
 	}
+	// etcd refuses calls for a moment, such as while its members choose a leader
+	// among themselves. That is no reason to stop waiting.
+	var failing time.Time
+	for {
+		began := time.Now()
+		l, err := e.campaign(ctx, name, waiting)
+		if err == nil {
+			e.lead.Store(l)
+			if err = e.loadEpoch(); err == nil {
+				return nil
+			}
+			e.lead.Store(nil)
+			_ = l.session.Close()
+		}
+		if outer.Err() != nil {
+			return outer.Err()
+		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("%w: the embedded etcd stopped: this master is no member any more (kt master member list on another one), or see its log", ErrEtcdUnavailable)
+		}
+		if failing.IsZero() || time.Since(began) > leadRetry {
+			failing = time.Now()
+		}
+		if time.Since(failing) > leadGiveUp {
+			return fmt.Errorf("%w: wait to lead: %v", ErrEtcdUnavailable, err)
+		}
+		waiting = nil // said already
+		select {
+		case <-ctx.Done():
+		case <-time.After(leadRetry):
+		}
+	}
+}
+
+const (
+	leadRetry  = time.Second
+	leadGiveUp = time.Minute
+)
+
+// campaign waits once until this process leads.
+func (e *EtcdKV) campaign(ctx context.Context, name string, waiting func(leader string)) (*leadership, error) {
 	s, err := concurrency.NewSession(e.client, concurrency.WithTTL(int(LeaderTTL/time.Second)))
 	if err != nil {
-		return wrap(err)
+		return nil, err
 	}
 	el := concurrency.NewElection(s, leaderPrefix(e.prefix))
 	if waiting != nil {
@@ -68,18 +109,31 @@ func (e *EtcdKV) Lead(ctx context.Context, name string, waiting func(leader stri
 			waiting(string(r.Kvs[0].Value))
 		}
 	}
-	if err := el.Campaign(ctx, name); err != nil {
-		_ = s.Close()
-		if outer.Err() != nil {
-			return outer.Err()
+	// The lease of one that waits can end too, such as while etcd itself
+	// chooses a leader. To win with it would be to lose at once, and a master
+	// that ends for that takes its member of etcd along.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-s.Done():
+			cancel()
+		case <-ctx.Done():
 		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("%w: the embedded etcd stopped: this master is no member any more (kt master member list on another one), or see its log", ErrEtcdUnavailable)
+	}()
+	err = el.Campaign(ctx, name)
+	if err == nil {
+		select {
+		case <-s.Done():
+			err = errors.New("its lease has ended")
+		default:
 		}
-		return fmt.Errorf("%w: wait to lead: %v", ErrEtcdUnavailable, err)
 	}
-	e.lead.Store(&leadership{session: s, key: el.Key(), rev: el.Rev()})
-	return e.loadEpoch()
+	if err != nil {
+		_ = s.Close() // its place in the queue goes with it
+		return nil, err
+	}
+	return &leadership{session: s, key: el.Key(), rev: el.Rev()}, nil
 }
 
 // Lost is closed when this process leads no more because it could not renew
