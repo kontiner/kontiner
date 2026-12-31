@@ -106,6 +106,7 @@ type Server struct {
 	logs     logrelay.Relay // log requests waiting for workers (kt logs)
 	sessions sessions       // interactive kt exec sessions
 	moves    moveRelay      // volumes on their way from one worker to another
+	standbys standbyRelay   // copies of volumes on their way to standby nodes
 }
 
 func (s *Server) now() time.Time {
@@ -199,6 +200,7 @@ func (s *Server) routes() (*router, error) {
 	s.kindRoutes(mux)
 	s.sessionRoutes(mux)
 	s.migrateRoutes(mux)
+	s.standbyRoutes(mux)
 	mux.HandleFunc("POST /api/v1/monitoring/credentials", s.require(s.monitoringCredentials, ca.RoleOperator))
 	mux.HandleFunc("GET /api/v1/boxes/{name}", s.requireID(s.getBox, ca.RoleOperator, ca.RoleDeployer))
 	mux.HandleFunc("GET /api/v1/boxes/{name}/manifest", s.requireID(s.boxManifest, ca.RoleOperator, ca.RoleDeployer))

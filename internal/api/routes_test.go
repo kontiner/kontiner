@@ -36,6 +36,11 @@ var routeRoles = map[string]string{
 	"POST /api/v1/nodes/{name}/moves":                        "worker",
 	"POST /api/v1/nodes/{name}/moves/{op}/{volume}/data":     "worker",
 	"GET /api/v1/nodes/{name}/moves/{op}/{volume}/data":      "worker",
+	"GET /api/v1/nodes/{name}/standby/{volume}/peer":         "worker",
+	"GET /api/v1/nodes/{name}/standby/{volume}/data":         "worker",
+	"POST /api/v1/nodes/{name}/standby/{volume}/data":        "worker",
+	"POST /api/v1/nodes/{name}/standby/{volume}/result":      "worker",
+	"POST /api/v1/nodes/{name}/standby-left":                 "worker",
 	"GET /api/v1/ingress/config":                             "worker",
 	"POST /api/v1/ingress/ack":                               "worker",
 

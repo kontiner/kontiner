@@ -41,6 +41,11 @@ type AssignmentList struct {
 	RestoreHold bool `json:"restoreHold,omitempty"`
 	// Moves are the steps of volume moves that this worker does now.
 	Moves []master.MoveTask `json:"moves,omitempty"`
+	// Standby are the volumes that this worker copies to their standby node,
+	// or receives such copies of. StandbyCopies says that the master knows of
+	// them at all.
+	Standby       []master.StandbyTask `json:"standby,omitempty"`
+	StandbyCopies bool                 `json:"standbyCopies,omitempty"`
 	// MasterVersion and AgentVersion are the versions of the master and of
 	// this node's agent as it last reported (for kt upgrade).
 	MasterVersion string `json:"masterVersion,omitempty"`
@@ -132,6 +137,11 @@ func (s *Server) nodeAssignments(w http.ResponseWriter, r *http.Request, id Iden
 		return
 	}
 	if list.Moves, err = s.M.MoveTasks(id.Name); err != nil {
+		fromError(w, err)
+		return
+	}
+	list.StandbyCopies = true
+	if list.Standby, err = s.M.StandbyTasks(id.Name, s.now()); err != nil {
 		fromError(w, err)
 		return
 	}
