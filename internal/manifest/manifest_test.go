@@ -389,3 +389,25 @@ func TestModeGlobal(t *testing.T) {
 	job := box("    - {kind: CronJob, name: backup}\n") + strings.Replace(cronJob("backup", ""), "    image:", "    mode: global\n    image:", 1)
 	expectProblem(t, "in a CronJob", job, "or mode")
 }
+
+func TestUDPServiceManifest(t *testing.T) {
+	doc := func(services ...string) string {
+		members, docs := "    - {kind: Workload, name: web}\n", workload("web", "")
+		for i, s := range services {
+			name := string(rune('a' + i))
+			members += "    - {kind: Service, name: " + name + "}\n"
+			docs += "---\n" + head + "kind: Service\nmetadata: {name: " + name + "}\nspec: {workload: web, port: 53, targetPort: 5353, " + s + "}\n"
+		}
+		return box(members) + docs
+	}
+	if _, err := Parse(strings.NewReader(doc("protocol: udp, type: NodePort, nodePort: 30053", "protocol: tcp, type: NodePort, nodePort: 30053", "protocol: udp, shareWith: [shop]"))); err != nil {
+		t.Error(err)
+	}
+	expectProblem(t, "same port twice", doc("protocol: udp, type: NodePort, nodePort: 30053", "protocol: udp, type: NodePort, nodePort: 30053"), "nodePort 30053 is also used by")
+	expectProblem(t, "http and tcp", doc("protocol: http, type: NodePort, nodePort: 30053", "protocol: tcp, type: NodePort, nodePort: 30053"), "nodePort 30053 is also used by")
+	expectProblem(t, "host port", doc("protocol: udp, type: HostPort, hostPort: 53"), "does not work with type: HostPort")
+	expectProblem(t, "unknown", doc("protocol: sctp"), "must be http, tcp, or udp")
+	in := strings.Replace(doc("protocol: udp"), "    - {kind: Service, name: a}\n", "    - {kind: Service, name: a}\n    - {kind: Ingress, name: i}\n", 1) +
+		"---\n" + head + "kind: Ingress\nmetadata: {name: i}\nspec: {host: a.example, path: /, service: a}\n"
+	expectProblem(t, "ingress", in, "which an Ingress cannot route")
+}

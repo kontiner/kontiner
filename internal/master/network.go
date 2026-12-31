@@ -21,7 +21,17 @@ import (
 
 func subnetKey(node string) string { return "netsubnet/" + node }
 func subnetIndexKey(i int) string  { return fmt.Sprintf("netsubnetidx/%05d", i) }
-func nodePortKey(port int) string  { return "nodeport/" + strconv.Itoa(port) }
+
+// nodePortKey is where the owner of a NodePort is kept. TCP and UDP can use
+// the same number.
+func nodePortKey(port int, udp bool) string {
+	if udp {
+		return udpNodePorts + strconv.Itoa(port)
+	}
+	return "nodeport/" + strconv.Itoa(port)
+}
+
+const udpNodePorts = "nodeport/udp/"
 
 // ClusterCIDR is the private range instance addresses come from.
 func (m *Master) ClusterCIDR() string { return podnet.DefaultClusterCIDR }
@@ -112,36 +122,46 @@ func (m *Master) NetworkPlan(node string) (podnet.Plan, error) {
 	for _, ips := range p.Boxes {
 		sort.Strings(ips)
 	}
-	ports, err := m.nodePorts()
+	ports, udpPorts, err := m.nodePorts()
 	if err != nil {
 		return p, err
 	}
 	for _, rec := range s.boxes {
 		for _, sv := range rec.Bundle.Services {
+			udp := sv.Spec.Protocol == manifest.ProtocolUDP
 			port, ok := ports[rec.Name+"/"+sv.Name]
+			if udp {
+				port, ok = udpPorts[rec.Name+"/"+sv.Name]
+			}
 			if !ok || sv.Spec.Type != manifest.ServiceTypeNodePort {
 				continue
 			}
 			np := podnet.NodePort{Port: port, Box: rec.Name, Service: sv.Name, Endpoints: m.serviceEndpoints(rec, sv, s)}
-			p.NodePorts = append(p.NodePorts, np)
+			if udp {
+				p.UDPNodePorts = append(p.UDPNodePorts, np)
+			} else {
+				p.NodePorts = append(p.NodePorts, np)
+			}
 		}
 	}
 	sort.Slice(p.NodePorts, func(i, j int) bool { return p.NodePorts[i].Port < p.NodePorts[j].Port })
-	p.Shared = sharedServices(s)
+	sort.Slice(p.UDPNodePorts, func(i, j int) bool { return p.UDPNodePorts[i].Port < p.UDPNodePorts[j].Port })
+	p.Shared, p.SharedUDP = sharedServices(s, false), sharedServices(s, true)
 	if err := m.ingressPlan(&p, node, s); err != nil {
 		return p, err
 	}
 	return p, nil
 }
 
-// sharedServices lists the Services shared with other Boxes and their
+// sharedServices lists the Services with protocol udp, or the others, that are
+// shared with other Boxes, and their
 // instances: running ones for the firewall (a starting replica is let
 // through before it is ready, as within its own Box), ready ones for DNS.
-func sharedServices(s snapshot) []podnet.SharedService {
+func sharedServices(s snapshot, udp bool) []podnet.SharedService {
 	var out []podnet.SharedService
 	for _, rec := range s.boxes {
 		for _, sv := range rec.Bundle.Services {
-			if len(sv.Spec.ShareWith) == 0 || sv.Spec.Type == manifest.ServiceTypeHostPort {
+			if len(sv.Spec.ShareWith) == 0 || udp != (sv.Spec.Protocol == manifest.ProtocolUDP) || sv.Spec.Type == manifest.ServiceTypeHostPort {
 				continue
 			}
 			sh := podnet.SharedService{Box: rec.Name, Service: sv.Name, Port: sv.Spec.TargetPort,
@@ -346,19 +366,23 @@ func runningIP(a Assignment, nodes map[string]cluster.Node) string {
 	return st.IP
 }
 
-// nodePorts maps "box/service" to its reserved NodePort.
-func (m *Master) nodePorts() (map[string]int, error) {
+// nodePorts maps "box/service" to its reserved NodePort, for TCP and UDP.
+func (m *Master) nodePorts() (tcp, udp map[string]int, err error) {
 	items, err := m.KV.List("nodeport/")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[string]int{}
+	tcp, udp = map[string]int{}, map[string]int{}
 	for k, it := range items {
-		if port, err := strconv.Atoi(strings.TrimPrefix(k, "nodeport/")); err == nil {
-			out[string(it.Value)] = port
+		of, number := tcp, strings.TrimPrefix(k, "nodeport/")
+		if n, ok := strings.CutPrefix(k, udpNodePorts); ok {
+			of, number = udp, n
+		}
+		if port, err := strconv.Atoi(number); err == nil {
+			of[string(it.Value)] = port
 		}
 	}
-	return out, nil
+	return tcp, udp, nil
 }
 
 // reserveNodePorts gives every NodePort Service of rec its port (the one in
@@ -366,24 +390,47 @@ func (m *Master) nodePorts() (map[string]int, error) {
 // ports of the Box's Services that are gone or no longer NodePort. It
 // returns a failure when a requested port belongs to another Service.
 func (m *Master) reserveNodePorts(rec BoxRecord) (string, error) {
-	ports, err := m.nodePorts()
+	tcp, udp, err := m.nodePorts()
 	if err != nil {
 		return "", err
 	}
+	keep := map[string]bool{} // keys of the store
+	var failures []string
+	for _, x := range []struct {
+		udp   bool
+		ports map[string]int
+	}{{false, tcp}, {true, udp}} {
+		failed, err := m.reservePorts(rec, x.udp, x.ports, keep)
+		if err != nil {
+			return "", err
+		}
+		failures = append(failures, failed...)
+	}
+	if err := m.releaseNodePorts(rec.Name, keep); err != nil {
+		return "", err
+	}
+	return strings.Join(failures, "; "), nil
+}
+
+// reservePorts does so for the Services of one protocol, and adds to keep what
+// they own.
+func (m *Master) reservePorts(rec BoxRecord, udp bool, ports map[string]int, keep map[string]bool) ([]string, error) {
 	owner := map[int]string{}
 	for svc, port := range ports {
 		owner[port] = svc
 	}
-	keep := map[string]bool{}
 	var failures []string
 	for _, sv := range rec.Bundle.Services {
-		if sv.Spec.Type != manifest.ServiceTypeNodePort {
+		if sv.Spec.Type != manifest.ServiceTypeNodePort || udp != (sv.Spec.Protocol == manifest.ProtocolUDP) {
 			continue
 		}
 		key := rec.Name + "/" + sv.Name
-		keep[key] = true
 		have, has := ports[key]
 		want := sv.Spec.NodePort
+		// Until it has another, it keeps the one it has.
+		if has {
+			keep[nodePortKey(have, udp)] = true
+		}
 		switch {
 		case has && (want == 0 || want == have):
 			continue
@@ -392,40 +439,35 @@ func (m *Master) reserveNodePorts(rec BoxRecord) (string, error) {
 				failures = append(failures, fmt.Sprintf("Service/%s: nodePort %d is used by Service %s", sv.Name, want, o))
 				continue
 			}
-			if _, err := m.KV.Put(nodePortKey(want), []byte(key), 0); err != nil {
+			if _, err := m.KV.Put(nodePortKey(want, udp), []byte(key), 0); err != nil {
 				if errors.Is(err, store.ErrConflict) {
 					failures = append(failures, fmt.Sprintf("Service/%s: nodePort %d was just taken", sv.Name, want))
 					continue
 				}
-				return "", err
+				return nil, err
 			}
 			owner[want] = key
-			if has {
-				if err := m.KV.Delete(nodePortKey(have), -1); err != nil && !errors.Is(err, store.ErrNotFound) {
-					return "", err
-				}
-			}
+			delete(keep, nodePortKey(have, udp))
+			keep[nodePortKey(want, udp)] = true
 		default:
-			port, err := m.claimFreeNodePort(key, owner)
+			port, err := m.claimFreeNodePort(key, owner, udp)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("Service/%s: %v", sv.Name, err))
 				continue
 			}
 			owner[port] = key
+			keep[nodePortKey(port, udp)] = true
 		}
 	}
-	if err := m.releaseNodePorts(rec.Name, keep); err != nil {
-		return "", err
-	}
-	return strings.Join(failures, "; "), nil
+	return failures, nil
 }
 
-func (m *Master) claimFreeNodePort(key string, owner map[int]string) (int, error) {
+func (m *Master) claimFreeNodePort(key string, owner map[int]string, udp bool) (int, error) {
 	for port := podnet.NodePortMin; port <= podnet.NodePortMax; port++ {
 		if owner[port] != "" {
 			continue
 		}
-		if _, err := m.KV.Put(nodePortKey(port), []byte(key), 0); err == nil {
+		if _, err := m.KV.Put(nodePortKey(port, udp), []byte(key), 0); err == nil {
 			return port, nil
 		} else if !errors.Is(err, store.ErrConflict) {
 			return 0, err
@@ -434,15 +476,14 @@ func (m *Master) claimFreeNodePort(key string, owner map[int]string) (int, error
 	return 0, fmt.Errorf("no free nodePort in %d-%d", podnet.NodePortMin, podnet.NodePortMax)
 }
 
-// releaseNodePorts frees the NodePorts of box's Services not in keep.
+// releaseNodePorts frees the NodePorts of box whose keys are not in keep.
 func (m *Master) releaseNodePorts(box string, keep map[string]bool) error {
 	items, err := m.KV.List("nodeport/")
 	if err != nil {
 		return err
 	}
 	for k, it := range items {
-		svc := string(it.Value)
-		if strings.HasPrefix(svc, box+"/") && !keep[svc] {
+		if strings.HasPrefix(string(it.Value), box+"/") && !keep[k] {
 			if err := m.KV.Delete(k, it.Revision); err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrConflict) {
 				return err
 			}

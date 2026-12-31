@@ -45,7 +45,7 @@ func systemPlacement(box string, nodes []cluster.Node) bool {
 // LokiNodePort returns the NodePort of the monitoring Box's Loki Service,
 // or 0 when there is none.
 func (m *Master) LokiNodePort() (int, error) {
-	ports, err := m.nodePorts()
+	ports, _, err := m.nodePorts()
 	if err != nil {
 		return 0, err
 	}

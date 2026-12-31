@@ -3,6 +3,8 @@ package master
 import (
 	"fmt"
 	"sort"
+
+	"github.com/savana-id/kontiner/internal/manifest"
 )
 
 type ForwardTargets struct {
@@ -38,6 +40,9 @@ func (m *Master) ForwardTargets(kind, name, box string, port int) (ForwardTarget
 		case "service":
 			for _, sv := range rec.Bundle.Services {
 				if sv.Name == name {
+					if sv.Spec.Protocol == manifest.ProtocolUDP {
+						return result, fmt.Errorf("service %s has protocol udp, and port-forward passes only TCP", name)
+					}
 					workload = sv.Spec.Workload
 					target = sv.Spec.TargetPort
 					if sv.Spec.Port != port {
