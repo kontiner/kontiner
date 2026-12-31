@@ -299,6 +299,7 @@ sudo systemctl start kontiner-master
 kt restore status      # the post-restore hold (see below)
 ```
 
+- On a new host, in place of one that is lost, add `--new-host` and follow [Rebuild the master](backup.md#rebuild-the-master).
 - Backups verify the checksum and are written with mode 0600.
 - Restore verifies the checksum before replacing the state.
 - Restore always raises the control plane epoch above both the snapshot's epoch and the replaced state's, so assignments from before the restore can be recognized as stale.
