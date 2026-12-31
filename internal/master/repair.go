@@ -11,6 +11,7 @@ import (
 
 	"github.com/savana-id/kontiner/internal/instance"
 	"github.com/savana-id/kontiner/internal/operation"
+	"github.com/savana-id/kontiner/internal/scheduler"
 	"github.com/savana-id/kontiner/internal/store"
 )
 
@@ -35,11 +36,15 @@ const RepairCaller = "kontiner:controller/repair"
 // upgrade, a reboot) and cleaned it up. Nothing else would place a
 // replacement, so the Box would stay down until someone applied it again.
 //
+// It does the same for instances whose node stopped reporting (see lost), as
+// soon as another node has room for at least one. If a repair could replace
+// only some and the node then reports again, one more repair stops the surplus.
+//
 // The repair is an ordinary apply of the desired revision, which converges
 // a proven revision by replacing its failed instances (see converge). A Box
 // whose desired revision never succeeded is left to its deployer. Each set
 // of failed instances is repaired at most once (the idempotency key names
-// it), and not before repairWait has passed since the Box's latest operation.
+// it), lost ones until they are replaced, and not before repairWait has passed since the Box's latest operation.
 func (m *Master) repairBoxes(now time.Time) error {
 	all, _, err := m.assignments()
 	if err != nil {
@@ -49,16 +54,40 @@ func (m *Master) repairBoxes(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	failed := map[string][]Assignment{}
+	silent := m.silentNodes(nodes)
+	failed, gone, boxSet := map[string][]Assignment{}, map[string][]Assignment{}, map[string]bool{}
 	for _, a := range all {
 		if a.retiring() || a.Job != "" {
 			continue
 		}
-		if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
-			failed[a.Box] = append(failed[a.Box], a)
+		if lost(a, silent) {
+			gone[a.Box], boxSet[a.Box] = append(gone[a.Box], a), true
+		} else if s := trusted(a, nodes); s != nil && s.Phase == instance.PhaseFailed {
+			failed[a.Box], boxSet[a.Box] = append(failed[a.Box], a), true
 		}
 	}
-	if len(failed) == 0 {
+	// Boxes whose lost instances are lost no more: replaced, or back.
+	m.shortMu.Lock()
+	back := map[string]bool{}
+	for box := range m.short {
+		if len(gone[box]) == 0 {
+			back[box], boxSet[box] = true, true
+		}
+	}
+	m.short = map[string]bool{}
+	for box := range gone {
+		m.short[box] = true
+	}
+	for box := range back {
+		m.short[box] = true // until settled below
+	}
+	m.shortMu.Unlock()
+	settled := func(box string) {
+		m.shortMu.Lock()
+		defer m.shortMu.Unlock()
+		delete(m.short, box)
+	}
+	if len(boxSet) == 0 {
 		return nil
 	}
 	ops, err := m.Operations.List()
@@ -69,20 +98,25 @@ func (m *Master) repairBoxes(now time.Time) error {
 	for _, op := range ops {
 		history[op.Target] = append(history[op.Target], op)
 	}
-	boxes := make([]string, 0, len(failed))
-	for b := range failed {
+	boxes := make([]string, 0, len(boxSet))
+	for b := range boxSet {
 		boxes = append(boxes, b)
 	}
 	sort.Strings(boxes)
 	var errs []error
 	for _, box := range boxes {
+		latest, surplus := "", false
 		if h := history[boxTarget(box)]; len(h) > 0 {
 			sort.Slice(h, func(i, j int) bool { return h[i].CreatedAt.After(h[j].CreatedAt) })
 			if !h[0].Phase.Terminal() || now.Sub(h[0].UpdatedAt) < repairWait(h) {
 				continue
 			}
+			latest, surplus = h[0].ID, back[box] && h[0].Caller == RepairCaller && h[0].Phase == operation.Failed
 		}
-		if err := m.repairBox(box, failed[box]); err != nil {
+		if back[box] {
+			settled(box)
+		}
+		if err := m.repairBox(box, failed[box], gone[box], surplus, latest, all, now); err != nil {
 			errs = append(errs, fmt.Errorf("repair box %s: %w", box, err))
 		}
 	}
@@ -111,7 +145,9 @@ func repairWait(ops []operation.Operation) time.Duration {
 	return wait
 }
 
-func (m *Master) repairBox(box string, failed []Assignment) error {
+// repairBox re-applies box for its failed and gone (lost) instances, or for a
+// surplus that a failed repair may have left. latest is its latest operation.
+func (m *Master) repairBox(box string, failed, gone []Assignment, surplus bool, latest string, all map[string]Assignment, now time.Time) error {
 	rec, err := m.GetBox(box)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -132,6 +168,14 @@ func (m *Master) repairBox(box string, failed []Assignment) error {
 			ids = append(ids, a.InstanceID)
 		}
 	}
+	replace, err := m.replaceable(rec, gone, all, now)
+	if err != nil {
+		return err
+	}
+	if replace || surplus {
+		// Try again after an operation that did not help.
+		ids = append(ids, "after "+latest)
+	}
 	if len(ids) == 0 {
 		return nil // instances of an older revision: the next apply removes them
 	}
@@ -146,4 +190,34 @@ func (m *Master) repairBox(box string, failed []Assignment) error {
 		return nil // an operation started meanwhile; it converges the Box
 	}
 	return err
+}
+
+// replaceable reports whether a node has room for one of the lost instances.
+// Without this, an operation would block the Box and achieve nothing.
+func (m *Master) replaceable(rec BoxRecord, gone []Assignment, all map[string]Assignment, now time.Time) (bool, error) {
+	if len(gone) == 0 {
+		return false, nil
+	}
+	_, list, err := m.nodeMap()
+	if err != nil {
+		return false, err
+	}
+	fit := withAllocations(list, all)
+	for _, w := range rec.Bundle.Workloads {
+		for _, a := range gone {
+			if !currentFor(a, w) {
+				continue
+			}
+			req, err := request(w.Spec)
+			if err != nil {
+				return false, err
+			}
+			req.Now, req.HeartbeatGrace, req.SystemOnly = now, HeartbeatGrace, systemPlacement(rec.Name, list)
+			if len(scheduler.Schedule(req, 1, fit).Placements) > 0 {
+				return true, nil
+			}
+			break // the others of this workload need the same
+		}
+	}
+	return false, nil
 }

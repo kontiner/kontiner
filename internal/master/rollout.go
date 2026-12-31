@@ -484,7 +484,7 @@ func (m *Master) OpenBoxes() ([]string, error) {
 //
 // Without volumes: when the worker reported the instance stopped, never
 // reported it (it may not have started; the worker stops anything not
-// assigned), or the node is fenced or gone.
+// assigned), or the node is fenced or gone, or silent (see lost).
 //
 // With volumes (single writer): only when the worker confirmed Stopped or
 // Failed with the volumes unmounted at the node's current epoch, or when
@@ -499,6 +499,7 @@ func (m *Master) collect() error {
 	if err != nil {
 		return err
 	}
+	silent := m.silentNodes(nodes)
 	for id, a := range all {
 		if !a.Stop || a.Keep {
 			continue
@@ -507,7 +508,7 @@ func (m *Master) collect() error {
 		s := trusted(a, nodes)
 		var gone bool
 		if len(a.Volumes) == 0 {
-			gone = !known || n.Fenced || a.Status == nil || (s != nil && s.Phase.Terminal())
+			gone = !known || n.Fenced || lost(a, silent) || a.Status == nil || (s != nil && s.Phase.Terminal())
 		} else {
 			gone = (s != nil && s.Phase.Terminal() && s.VolumesUnmounted) ||
 				(known && n.StopProof != nil && n.StopProof.Epoch > a.PlacedEpoch && n.StopProof.Proves(id, a.Volumes))
@@ -691,6 +692,7 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 	if err != nil {
 		return nil, "", false, err
 	}
+	silent := m.silentNodes(nodes)
 	wanted := map[string]bool{}
 	for _, w := range rec.Bundle.Workloads {
 		wanted[w.Name] = true
@@ -715,7 +717,7 @@ func (m *Master) converge(rec BoxRecord, st *RolloutState, proven bool, now time
 		}
 	}
 	for _, w := range rec.Bundle.Workloads {
-		mem, failure, done, err := m.convergeWorkload(rec, w, proven, all, revs, nodes, list, now)
+		mem, failure, done, err := m.convergeWorkload(rec, w, proven, all, revs, nodes, silent, list, now)
 		if err != nil {
 			return nil, "", false, err
 		}
@@ -786,18 +788,24 @@ func (m *Master) endpoints(rec BoxRecord, s manifest.ServiceSpec, all map[string
 }
 
 func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.WorkloadSpec], proven bool, all map[string]Assignment,
-	revs map[string]int64, nodes map[string]cluster.Node, list []cluster.Node, now time.Time) (deploy.Member, string, bool, error) {
+	revs map[string]int64, nodes map[string]cluster.Node, silent map[string]bool, list []cluster.Node, now time.Time) (deploy.Member, string, bool, error) {
 
 	mem := deploy.Member{Kind: "Workload", Name: w.Name, Phase: string(operation.Running)}
 	want := w.Spec.Replicas
 	systemOnly := systemPlacement(rec.Name, list)
-	var cur, old []Assignment
+	var cur, old, gone []Assignment
 	stopping, leaving := 0, ""
 	for _, a := range all {
 		if a.Box != rec.Name || a.Workload != w.Name || a.Job != "" {
 			continue
 		}
 		switch {
+		case lost(a, silent):
+			// It takes no room, and nothing waits for it to stop: its node
+			// may never answer.
+			if !a.retiring() {
+				gone = append(gone, a)
+			}
 		case a.retiring():
 			stopping++
 			if !a.Stop {
@@ -858,6 +866,17 @@ func (m *Master) convergeWorkload(rec BoxRecord, w manifest.Named[manifest.Workl
 	}
 	if leaving != "" {
 		mem.Reason += "; waiting for the ingress controller to stop using " + leaving
+	}
+	if len(gone) > 0 {
+		mem.Reason += fmt.Sprintf("; replacing %d on a node that does not report", len(gone))
+	}
+	// A lost instance may still serve, so it is kept until another is ready
+	// in its place. Should its node report again before that, it counts again.
+	sort.Slice(gone, func(i, j int) bool { return gone[i].InstanceID < gone[j].InstanceID })
+	for _, a := range gone[min(len(gone), max(want-readyCur-readyOld, 0)):] {
+		if err := m.retire(a, revs[a.InstanceID], nodes, now); err != nil {
+			return mem, "", false, err
+		}
 	}
 	stop := func(a Assignment) error { stopping++; return m.retire(a, revs[a.InstanceID], nodes, now) }
 

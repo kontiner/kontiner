@@ -326,13 +326,26 @@ Members are converged in order: Volume, Workload, Service, then Ingress. The ope
 - **Idempotency keys** are bound to the bundle digest and the caller's identity. A retry with the same key and contents returns the same operation. The same key with different contents is rejected (409). Another caller's key is never treated as a replay.
 - **Master crash during an apply:** the revision history is written first, then the Box record, then the operation binding. A retry with the same key finishes an interrupted apply. Without a retry, an operation not bound to a revision is failed by the controller after 1 minute. Revision numbers are never reused.
 - **Worker status** is stored inside its assignment record with compare-and-swap. Status is only accepted for instances on that node with the same placement generation. The controller trusts it only when it is reported at the node's current fence epoch and the node is not fenced. Other reports are rejected and the agent must stop that instance.
-- **Repair after a successful rollout:** when an instance of the last successful revision fails outside any operation (for example its agent restarted during an upgrade and cleaned it up), the controller re-applies the Box itself as `kontiner:controller/repair`, which replaces the failed instance. The first failure after a successful operation is repaired at once. Repairs in a row wait longer each time (10 seconds, doubling up to 2 minutes), until someone deploys or 10 minutes pass without a repair. After an operation that failed or was aborted it waits 2 minutes, so its deployer goes first. It repairs each set of failed instances once, and leaves a revision that never succeeded to its deployer.
+- **Repair after a successful rollout** (for a lost node, see [below](#when-a-node-is-gone)): when an instance of the last successful revision fails outside any operation (for example its agent restarted during an upgrade and cleaned it up), the controller re-applies the Box itself as `kontiner:controller/repair`, which replaces the failed instance. The first failure after a successful operation is repaired at once. Repairs in a row wait longer each time (10 seconds, doubling up to 2 minutes), until someone deploys or 10 minutes pass without a repair. After an operation that failed or was aborted it waits 2 minutes, so its deployer goes first. It repairs each set of failed instances once, and leaves a revision that never succeeded to its deployer.
 
 Only one operation per Box may run at a time. A second apply is rejected (code 5) until the first operation finishes or is cancelled with `kt operation abort OP_ID`. An apply with identical contents creates no new revision, but still creates an operation so the Box is converged. Every apply carries a random `Idempotency-Key`. Network failures are retried with the same key, so nothing is applied twice.
 
 ### When a node is gone
 
 The master takes the instances of a silent node out of the routes after 30 seconds. Until then, Traefik handles it for a workload with at least two ready instances on different nodes: it sends a request to the instance with fewer open requests, and when it cannot connect within 2 seconds it tries again, up to 4 times. A request that an instance has received is never sent again. A request that was under way on the lost node gets no answer.
+
+After the same 30 seconds, the master replaces the instances without volumes on other nodes, as `kontiner:controller/repair`. No operator is needed, and the node is not fenced.
+
+- **Two copies for a while.** The master cannot tell a node that is gone from one that is only cut off, where the old instances still run. When the node reports again, it stops those that were replaced. A workload that must never run twice can turn this off; its instances then wait for the node, or for `kt node fence`:
+  ```yaml
+  spec:
+    whenNodeLost: wait   # default: replace
+  ```
+  Changing this value replaces the instances.
+- **The old instance keeps its place until the new one is ready.** If the node reports before that, the old one stays.
+- **Without room on another node,** nothing starts, and the master keeps looking. With room for some, those are placed; the repair then ends as `Failed`, and the next one starts after 2 minutes at the earliest.
+- **Not replaced:** instances with volumes, whose data is on the node; runs of a CronJob; and a Box whose latest revision never succeeded.
+- **After a start of the master** it first gives the workers 30 seconds to report.
 
 ### Limit a whole Box
 

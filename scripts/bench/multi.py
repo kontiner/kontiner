@@ -233,8 +233,8 @@ def drain():
 
 
 def lose():
-    """Power VM_B off. Kontiner replaces its instances only when told to fence
-    the node, so after KT_LOSS_WAIT seconds without a replacement it is told."""
+    """Power VM_B off. An older Kontiner replaces its instances only when
+    told to fence the node, so after KT_LOSS_WAIT seconds without a replacement it is told."""
     deploy("loss")
     before, rest = spread(), [A]
     r = {"spread_before": before}

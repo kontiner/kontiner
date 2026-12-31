@@ -158,7 +158,7 @@ func (m *Master) newDrainSim(name string, now time.Time) (*drainSim, error) {
 	}
 	kv := simKV{MemKV: store.NewMemKV(), base: m.KV}
 	s := &drainSim{real: m, node: node, now: now, before: all, start: withAllocations(list, all),
-		m: &Master{KV: kv, Nodes: cluster.NewNodeRegistry(kv), Version: m.Version, simulated: true}}
+		m: &Master{KV: kv, Nodes: cluster.NewNodeRegistry(kv), Version: m.Version, simulated: true, started: m.started, clock: m.clock}}
 	for _, n := range list {
 		if n.Name == name {
 			n.Draining = true
@@ -308,7 +308,7 @@ func (s *drainSim) step(b *simBox) error {
 		}
 	}
 	for _, w := range b.rec.Bundle.Workloads {
-		mem, failure, _, err := s.m.convergeWorkload(b.rec, w, b.proven, all, revs, nodes, list, s.now)
+		mem, failure, _, err := s.m.convergeWorkload(b.rec, w, b.proven, all, revs, nodes, s.m.silentNodes(nodes), list, s.now)
 		if err != nil {
 			return err
 		}
