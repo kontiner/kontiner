@@ -298,7 +298,7 @@ spec:
 - [x] **No Autoscaler, no scaling.** The count is then exactly `replicas`, and `scaling: {mode: manual}` is no longer needed.
 - [x] **`replicas` is where it starts.** As today, applying the same manifest again keeps the scaled count, and a changed `replicas` applies as given, within the minimum and maximum.
 - [x] **Removing the Autoscaler** keeps the current count until `replicas` changes, so it does not stop instances by surprise.
-- [ ] **The `scaling` key goes away.** (The warning is there; refusing it is for a later release.) Applies accept it for a few releases, with a warning that shows the Autoscaler to write instead, and refuse it after that. Moving to the new kind must not replace running instances.
+- [ ] **The `scaling` key goes away.** (The warning is there.) Applies accept it for about a month, with a warning that shows the Autoscaler to write instead. The first release from February 2027 refuses it. Moving to the new kind must not replace running instances.
 - [ ] **Follow in the rest:** (Done here. The portal has its own repository and is left.) `kt get`, `kt describe`, the portal, the Go SDK, the plugins, the examples, and the documentation.
 
 This changes existing workloads: one that relies on the default stops scaling. Say so in the release notes.

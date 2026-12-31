@@ -271,7 +271,7 @@ Each change is a new Box revision by `system:autoscaler`, which only starts or s
 
 #### The `scaling` key goes away
 
-The `scaling` key of a Workload still works, and `kt apply` warns about it. A later release refuses it.
+The `scaling` key of a Workload still works, and `kt apply` warns about it. The first release from February 2027 refuses it.
 
 | In the Workload | Instead |
 | --- | --- |
