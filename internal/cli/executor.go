@@ -8,9 +8,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +44,10 @@ const registryAuthFile = "registry-auth.json"
 // registryCAFile is an optional PEM bundle trusted for the registry in
 // addition to the system roots (e.g. the cluster CA).
 const registryCAFile = "registry-ca.pem"
+
+// registryTenantFile names registries, one HOST or HOST:PORT on each line,
+// whose images tenants may use although they have a private address.
+const registryTenantFile = "registry-tenant-hosts"
 
 type executorOptions struct {
 	DataDir       string
@@ -111,6 +119,23 @@ func imageStore(l worker.Layout, userNS bool) (image.Cache, *image.IDShift) {
 		&image.IDShift{UID: defaultUserNSBase, GID: defaultUserNSBase, Size: defaultUserNSSize}
 }
 
+// newRegistry returns where this worker's images come from.
+func newRegistry(o executorOptions, shift *image.IDShift) (image.Registry, error) {
+	kc, err := loadRegistryAuth(filepath.Join(o.DataDir, registryAuthFile))
+	if err != nil {
+		return image.Registry{}, err
+	}
+	tr, err := registryTransport(filepath.Join(o.DataDir, registryCAFile))
+	if err != nil {
+		return image.Registry{}, err
+	}
+	rules := image.TenantRules{
+		Hosts:    func() ([]string, error) { return registryTenantHosts(filepath.Join(o.DataDir, registryTenantFile)) },
+		Platform: func(a netip.Addr) bool { return ownAddress(a) || o.Net != nil && o.Net.PlatformAddress(a) },
+	}
+	return image.Registry{Keychain: kc, Transport: tr, TenantTransport: rules.Transport(tr), Shift: shift}, nil
+}
+
 // newExecutors builds the runc executors for this worker and cleans up
 // after a previous agent run.
 func newExecutors(ctx context.Context, o executorOptions) (*executors, error) {
@@ -135,15 +160,10 @@ func newExecutors(ctx context.Context, o executorOptions) (*executors, error) {
 		}
 		idmap = &runtime.IDMap{HostUID: defaultUserNSBase, HostGID: defaultUserNSBase, Size: defaultUserNSSize}
 	}
-	kc, err := loadRegistryAuth(filepath.Join(o.DataDir, registryAuthFile))
+	reg, err := newRegistry(o, shift)
 	if err != nil {
 		return nil, err
 	}
-	tr, err := registryTransport(filepath.Join(o.DataDir, registryCAFile))
-	if err != nil {
-		return nil, err
-	}
-	reg := image.Registry{Keychain: kc, Transport: tr, Shift: shift}
 
 	var sv volume.Subvolumer = volume.BtrfsSubvolumer{}
 	if !onBtrfs(l.Volumes) {
@@ -210,10 +230,10 @@ func loadRegistryAuth(path string) (authn.Keychain, error) {
 	return kc, nil
 }
 
-func registryTransport(caPath string) (http.RoundTripper, error) {
+func registryTransport(caPath string) (*http.Transport, error) {
 	b, err := os.ReadFile(caPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil // system roots
+		return http.DefaultTransport.(*http.Transport), nil // system roots
 	}
 	if err != nil {
 		return nil, err
@@ -228,6 +248,36 @@ func registryTransport(caPath string) (http.RoundTripper, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
 	return tr, nil
+}
+
+// registryTenantHosts reads registryTenantFile, before each connection, so that
+// a change needs no restart.
+func registryTenantHosts(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s on this worker", registryTenantFile)
+	}
+	var hosts []string
+	for line := range strings.Lines(string(b)) {
+		line, _, _ = strings.Cut(line, "#")
+		if line = strings.TrimSpace(line); line != "" {
+			hosts = append(hosts, line)
+		}
+	}
+	return hosts, nil
+}
+
+// ownAddress reports whether an address is one of this host. If they cannot
+// be read, every one could be.
+func ownAddress(a netip.Addr) bool {
+	addrs, err := net.InterfaceAddrs()
+	return err != nil || slices.ContainsFunc(addrs, func(own net.Addr) bool {
+		p, err := netip.ParsePrefix(own.String())
+		return err == nil && p.Addr().Unmap() == a
+	})
 }
 
 func onBtrfs(path string) bool {
