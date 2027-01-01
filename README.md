@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" alt="Kontiner logo" width="200">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/stacked/white/kontiner-stacked-white.svg">
+    <img src="docs/images/logo/stacked/color/kontiner-stacked-color.svg" alt="Kontiner logo" width="200">
+  </picture>
 </p>
 
 # Kontiner
