@@ -467,6 +467,38 @@ type IngressSpec struct {
 	Path    string `yaml:"path" json:"path"`
 	Service string `yaml:"service" json:"service"`
 	TLSRef  string `yaml:"tlsRef" json:"tlsRef"`
+	// Limits are for each client address. Nil: none.
+	Limits *IngressLimits `yaml:"limits,omitempty" json:"limits,omitempty"`
+}
+
+// IngressLimits are what one client address may do. Zero: no limit.
+type IngressLimits struct {
+	RequestsPerSecond int `yaml:"requestsPerSecond,omitempty" json:"requestsPerSecond,omitempty"`
+	// Burst is how many it may send at once after a pause, RequestsPerSecond
+	// when left out.
+	Burst int `yaml:"burst,omitempty" json:"burst,omitempty"`
+	// RequestsAtOnce is how many may wait for their answer, with WebSockets
+	// and other streams.
+	RequestsAtOnce int `yaml:"requestsAtOnce,omitempty" json:"requestsAtOnce,omitempty"`
+}
+
+const maxIngressLimit = 1_000_000
+
+func (l IngressLimits) validate(at string, p *problems) {
+	if l == (IngressLimits{}) {
+		p.add(at, "limits needs requestsPerSecond or requestsAtOnce")
+	}
+	for _, f := range []struct {
+		name  string
+		value int
+	}{{"requestsPerSecond", l.RequestsPerSecond}, {"burst", l.Burst}, {"requestsAtOnce", l.RequestsAtOnce}} {
+		if f.value < 0 || f.value > maxIngressLimit {
+			p.add(at, "limits.%s must be 1-%d, or left out", f.name, maxIngressLimit)
+		}
+	}
+	if l.Burst != 0 && l.RequestsPerSecond == 0 {
+		p.add(at, "limits.burst needs requestsPerSecond")
+	}
 }
 
 // CronJobSpec runs a one-shot job on a schedule.
@@ -1084,6 +1116,9 @@ func validate(b *Bundle, p *problems) {
 		}
 		if slices.ContainsFunc(b.Services, func(s Named[ServiceSpec]) bool { return s.Name == in.Spec.Service && s.Spec.Protocol == ProtocolUDP }) {
 			p.add(at, "service %q has protocol udp, which an Ingress cannot route: use type: NodePort", in.Spec.Service)
+		}
+		if in.Spec.Limits != nil {
+			in.Spec.Limits.validate(at, p)
 		}
 		rules = append(rules, ingress.Rule{Host: in.Spec.Host, Path: in.Spec.Path, Service: in.Spec.Service, TLSRef: in.Spec.TLSRef})
 	}

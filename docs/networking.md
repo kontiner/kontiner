@@ -350,6 +350,30 @@ Use `--print` to see the manifest with the chosen ports without applying it.
 
 Hostname/path conflicts are validated at apply time.
 
+### Limit requests
+
+`limits` of an Ingress are for **each client address**, so that one client cannot take all that an application can do. Both parts are optional. Without `limits`, nothing is limited.
+
+```yaml
+spec:
+  host: notes.lab.example
+  path: /
+  service: notes
+  tlsRef: notes-tls
+  limits:
+    requestsPerSecond: 20   # for long
+    burst: 100              # at once after a pause; the same as requestsPerSecond if left out
+    requestsAtOnce: 50      # that wait for their answer, with WebSockets and other streams
+```
+
+Above a limit, Traefik answers `429` itself, and the application does not see the request. A change takes effect within a few seconds, without a restart.
+
+- **The address is the one that connects to the entrance.** A header such as `X-Forwarded-For` does not change it. The addresses of one IPv6 `/64` network count as one client.
+- **Many people can share one address,** such as an office, or a website that calls your API from its server. Set limits well above what those need. Behind a CDN or another proxy, all requests come from its few addresses, so limit there instead.
+- **Each Traefik counts for itself.** With [Traefik on more nodes](#traefik-on-more-nodes), a client that reaches all of them can do as much on each.
+- **Not limited:** the redirect from HTTP to HTTPS, and connections that send no request. Against a flood that fills the network or the connections of the node, use the protection of your provider.
+- Update every master first. An older one refuses a manifest with `limits`.
+
 ### Traffic path and isolation
 
 Boxes are isolated from each other on the instance network. Besides [shared Services](#sharing-a-service-with-other-boxes), the only exception is Traefik: every worker's firewall lets the Traefik instance open connections to Ingress backends (the IP:port of instances behind the Service an Ingress refers to), and only to those ports. Other backends and Services without an Ingress stay unreachable from the `traefik` Box.

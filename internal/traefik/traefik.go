@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"sort"
 	"strconv"
@@ -310,6 +311,7 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 	}
 	routers := map[string]router{}
 	services := map[string]service{}
+	limits := map[string]any{}
 	for _, r := range c.Routes {
 		name := ServiceName(r.Box, r.Ingress)
 		var svc service
@@ -323,6 +325,7 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 		if len(r.Backends) > 1 {
 			again = []string{retry}
 		}
+		again = append(addLimits(limits, name, r.Limits), again...)
 		rule := "Host(`" + r.Host + "`)"
 		if r.Path != "" && r.Path != "/" {
 			rule += " && PathPrefix(`" + r.Path + "`)"
@@ -334,6 +337,13 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 		}
 		routers[name] = web
 	}
+	middlewares := map[string]any{
+		GenerationMiddleware: map[string]any{"headers": map[string]any{
+			"customRequestHeaders": map[string]string{GenerationHeader: strconv.FormatUint(c.Generation, 10)}}},
+		retry:            map[string]any{"retry": map[string]int{"attempts": attempts}},
+		"kontiner-https": map[string]any{"redirectScheme": map[string]any{"scheme": "https", "permanent": true}},
+	}
+	maps.Copy(middlewares, limits)
 	pairs := append([]master.TLSPair(nil), certs...)
 	sort.Slice(pairs, func(i, j int) bool { return pairs[i].Host < pairs[j].Host })
 	cs := []cert{}
@@ -347,12 +357,7 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 			"serversTransports": map[string]any{
 				transport: map[string]any{"forwardingTimeouts": map[string]string{"dialTimeout": DialTimeout.String()}},
 			},
-			"middlewares": map[string]any{
-				GenerationMiddleware: map[string]any{"headers": map[string]any{
-					"customRequestHeaders": map[string]string{GenerationHeader: strconv.FormatUint(c.Generation, 10)}}},
-				retry:            map[string]any{"retry": map[string]int{"attempts": attempts}},
-				"kontiner-https": map[string]any{"redirectScheme": map[string]any{"scheme": "https", "permanent": true}},
-			},
+			"middlewares": middlewares,
 		},
 	}
 	if len(routers) == 0 {
@@ -366,6 +371,30 @@ func Dynamic(c master.IngressConfig, certs []master.TLSPair) ([]byte, error) {
 		out["tls"] = map[string]any{"certificates": cs}
 	}
 	return json.Marshal(out)
+}
+
+// addLimits adds the middlewares for the limits of an Ingress, and returns
+// their names in the order they run. Each client address is counted, as the
+// agent reports it with the PROXY protocol, and never a header that the client
+// can write. One client has a whole /64 of IPv6, so that counts as one.
+func addLimits(to map[string]any, name string, l *manifest.IngressLimits) (names []string) {
+	if l == nil {
+		return nil
+	}
+	client := map[string]any{"ipStrategy": map[string]int{"ipv6Subnet": 64}}
+	if l.RequestsPerSecond > 0 {
+		burst := l.Burst
+		if burst == 0 {
+			burst = l.RequestsPerSecond
+		}
+		to[name+"_rate"] = map[string]any{"rateLimit": map[string]any{"average": l.RequestsPerSecond, "burst": burst, "sourceCriterion": client}}
+		names = append(names, name+"_rate")
+	}
+	if l.RequestsAtOnce > 0 {
+		to[name+"_atonce"] = map[string]any{"inFlightReq": map[string]any{"amount": l.RequestsAtOnce, "sourceCriterion": client}}
+		names = append(names, name+"_atonce")
+	}
+	return names
 }
 
 // ServiceName names an Ingress's router and service in Traefik, and so in

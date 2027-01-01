@@ -34,6 +34,8 @@ type IngressRoute struct {
 	Service  string    `json:"service"`
 	TLSRef   string    `json:"tlsRef"`
 	Backends []Backend `json:"backends"`
+	// Left out without limits, so that an upgrade changes no route.
+	Limits *manifest.IngressLimits `json:"limits,omitempty"`
 }
 
 // IngressConfig is the route table the ingress controller applies.
@@ -101,7 +103,7 @@ func (m *Master) buildRoutes() ([]IngressRoute, error) {
 		}
 		for _, in := range rec.Bundle.Ingresses {
 			r := IngressRoute{Box: rec.Name, Ingress: in.Name, Host: in.Spec.Host, Path: in.Spec.Path,
-				Service: in.Spec.Service, TLSRef: in.Spec.TLSRef, Backends: []Backend{}}
+				Service: in.Spec.Service, TLSRef: in.Spec.TLSRef, Limits: in.Spec.Limits, Backends: []Backend{}}
 			svc := services[in.Spec.Service]
 			for _, a := range all {
 				if a.Box != rec.Name || a.Workload != svc.Workload || a.retiring() || !ready(a, nodes) || withdrawn[a.InstanceID] {

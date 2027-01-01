@@ -3,6 +3,7 @@ package master
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -470,5 +471,29 @@ func (l *lab) refusedPort(doc, want string) {
 	l.t.Helper()
 	if op := l.until(l.applyDoc(doc).ID, nil); op.Phase != operation.Failed || !strings.Contains(op.Reason, want) {
 		l.t.Errorf("%s %s", op.Phase, op.Reason)
+	}
+}
+
+// A change of the limits alone must reach the ingress controller too. An
+// Ingress without them has the same route as before they existed.
+func TestIngressLimitsInRoutes(t *testing.T) {
+	l := newLab(t, node("a", 4000))
+	apply := func(limits string) IngressConfig {
+		t.Helper()
+		l.succeed(strings.Replace(shop("1", 1, ""), "{kind: Service, name: web}]", "{kind: Service, name: web}, {kind: Ingress, name: web}]", 1) +
+			"---\napiVersion: kontiner.io/v1alpha1\nkind: Ingress\nmetadata: {name: web}\nspec: {host: shop.lab.example, path: /, service: web, tlsRef: shop-tls" + limits + "}\n")
+		c, err := l.m.IngressConfig()
+		if err != nil || len(c.Routes) != 1 {
+			t.Fatalf("%+v, %v", c, err)
+		}
+		return c
+	}
+	none := apply("")
+	if raw, _ := json.Marshal(none); none.Routes[0].Limits != nil || strings.Contains(string(raw), "limits") {
+		t.Errorf("without limits: %s", raw)
+	}
+	some := apply(", limits: {requestsPerSecond: 7}")
+	if r := some.Routes[0]; r.Limits == nil || r.Limits.RequestsPerSecond != 7 || some.Generation <= none.Generation {
+		t.Errorf("with limits: %+v, generation %d after %d", r.Limits, some.Generation, none.Generation)
 	}
 }
