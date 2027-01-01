@@ -30,6 +30,7 @@ var routeRoles = map[string]string{
 	"DELETE /api/v1/volumes/{name}":                                 "operator",
 	"GET /api/v1/tenants/{tenant}/logs":                             "platform admin tenantci",
 	"GET /api/v1/tenants/{tenant}/operations/{id}":                  "platform admin tenantci",
+	"POST /api/v1/tenants/{tenant}/quota":                           "operator platform",
 	"PUT /api/v1/tenants/{tenant}/quota":                            "operator platform",
 	"GET /api/v1/tenants/{tenant}/quota":                            "operator platform admin tenantci",
 	"POST /api/v1/tenants/{tenant}/apply":                           "platform admin tenantci",

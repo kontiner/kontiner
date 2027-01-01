@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/savana-id/kontiner/internal/manifest"
+	"github.com/savana-id/kontiner/internal/store"
 	"github.com/savana-id/kontiner/sdk"
 )
 
@@ -95,4 +96,50 @@ func TestPlatformAddresses(t *testing.T) {
 	if err != nil || !slices.Equal(p.Platform, want) || p.Validate() != nil {
 		t.Fatal(p.Platform, err, p.Validate())
 	}
+}
+
+func TestCreateTenant(t *testing.T) {
+	l := newLab(t, node("a", 8000))
+	if err := l.m.CreateTenant("red", TenantQuota{Boxes: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.m.CreateTenant("red", TenantQuota{Boxes: 9}); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("again: %v", err)
+	}
+	if st, err := l.m.Tenant("red"); err != nil || st.Quota.Boxes != 2 {
+		t.Errorf("the quota changed: %+v, %v", st, err)
+	}
+	if err := l.m.SetTenantQuota("red", TenantQuota{Boxes: 5}); err != nil {
+		t.Errorf("replace: %v", err)
+	}
+	if st, err := l.m.Tenant("red"); err != nil || st.Quota.Boxes != 5 {
+		t.Errorf("not replaced: %+v, %v", st, err)
+	}
+	if err := l.m.CreateTenant("default", TenantQuota{}); err == nil || errors.Is(err, store.ErrConflict) {
+		t.Errorf("default: %v", err)
+	}
+
+	// Another master makes it after this one looked.
+	l.m.KV = &otherMaster{KV: l.m.KV, t: t}
+	if err := l.m.CreateTenant("blue", TenantQuota{Boxes: 9}); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("at the same time: %v", err)
+	}
+	if st, err := l.m.Tenant("blue"); err != nil || st.Quota.Boxes != 3 {
+		t.Errorf("the one of the other master changed: %+v, %v", st, err)
+	}
+}
+
+// otherMaster makes the tenant blue just before this master does.
+type otherMaster struct {
+	store.KV
+	t *testing.T
+}
+
+func (o *otherMaster) Put(key string, value []byte, rev int64) (int64, error) {
+	if key == "tenant/blue" {
+		if _, err := o.KV.Put(key, []byte(`{"boxes":3}`), 0); err != nil {
+			o.t.Error(err)
+		}
+	}
+	return o.KV.Put(key, value, rev)
 }

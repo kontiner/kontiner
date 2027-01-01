@@ -11,6 +11,7 @@ import (
 	"github.com/savana-id/kontiner/internal/ca"
 	"github.com/savana-id/kontiner/internal/manifest"
 	"github.com/savana-id/kontiner/internal/master"
+	"github.com/savana-id/kontiner/internal/store"
 	"github.com/savana-id/kontiner/internal/tenant"
 )
 
@@ -24,6 +25,7 @@ func (s *Server) tenantRoutes(mux *router) {
 	mux.HandleFunc("GET /api/v1/tenants/{tenant}/logs", s.requireID(s.inTenant(s.getLogs, false), ca.RolePlatform, ca.RoleTenantAdmin, ca.RoleTenantDeployer))
 	mux.HandleFunc("GET /api/v1/tenants/{tenant}/operations/{id}", s.requireID(s.inTenant(s.getOperation, false), ca.RolePlatform, ca.RoleTenantAdmin, ca.RoleTenantDeployer))
 	mux.HandleFunc("PUT /api/v1/tenants/{tenant}/quota", s.requireID(s.inTenant(s.setQuota, true), ca.RoleOperator, ca.RolePlatform))
+	mux.HandleFunc("POST /api/v1/tenants/{tenant}/quota", s.requireID(s.inTenant(s.createTenant, true), ca.RoleOperator, ca.RolePlatform))
 	mux.HandleFunc("GET /api/v1/tenants/{tenant}/quota", s.requireID(s.inTenant(s.getQuota, false), ca.RoleOperator, ca.RolePlatform, ca.RoleTenantAdmin, ca.RoleTenantDeployer))
 	mux.HandleFunc("POST /api/v1/tenants/{tenant}/apply", s.requireID(s.inTenant(s.apply, false), ca.RolePlatform, ca.RoleTenantAdmin, ca.RoleTenantDeployer))
 	mux.HandleFunc("GET /api/v1/tenants/{tenant}/boxes", s.requireID(s.inTenant(s.listBoxes, false), ca.RolePlatform, ca.RoleTenantAdmin, ca.RoleTenantDeployer))
@@ -131,11 +133,24 @@ func (w tenantWriter) logical(v any) any {
 }
 
 func (s *Server) setQuota(w http.ResponseWriter, r *http.Request, id Identity) {
+	s.putQuota(w, r, id, s.M.SetTenantQuota)
+}
+
+// createTenant has a route of its own instead of a condition in a header: a
+// master that is too old would ignore that, and replace the quota.
+func (s *Server) createTenant(w http.ResponseWriter, r *http.Request, id Identity) {
+	s.putQuota(w, r, id, s.M.CreateTenant)
+}
+
+func (s *Server) putQuota(w http.ResponseWriter, r *http.Request, id Identity, put func(string, master.TenantQuota) error) {
 	var q master.TenantQuota
 	if !decode(w, r, &q) {
 		return
 	}
-	if err := s.M.SetTenantQuota(id.Tenant, q); err != nil {
+	if err := put(id.Tenant, q); errors.Is(err, store.ErrConflict) {
+		fromError(w, err)
+		return
+	} else if err != nil {
 		writeErr(w, 400, CodeInvalid, err.Error())
 		return
 	}

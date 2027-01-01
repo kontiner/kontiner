@@ -3,6 +3,8 @@ package sdk
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -36,8 +38,24 @@ func (c *Client) ForTenant(name string) (*Client, error) {
 	return &scoped, nil
 }
 
+// CreateTenant makes the tenant. It is ErrConflict if there is one already,
+// which stays as it is. That can be the one of this call, if the answer to a
+// first attempt was lost. A master that is too old gives ErrIncompatible.
+func (c *Client) CreateTenant(ctx context.Context, q TenantQuota) (*TenantStatus, error) {
+	st, err := c.putQuota(ctx, http.MethodPost, q)
+	var e *APIError
+	if errors.As(err, &e) && e.Status == http.StatusMethodNotAllowed {
+		return nil, fmt.Errorf("%w: the master cannot create a tenant only if it is missing", ErrIncompatible)
+	}
+	return st, err
+}
+
 // SetTenantQuota creates a tenant or replaces all of its quota dimensions.
 func (c *Client) SetTenantQuota(ctx context.Context, q TenantQuota) (*TenantStatus, error) {
+	return c.putQuota(ctx, http.MethodPut, q)
+}
+
+func (c *Client) putQuota(ctx context.Context, method string, q TenantQuota) (*TenantStatus, error) {
 	if c.tenant == "" {
 		return nil, ErrInvalid
 	}
@@ -46,7 +64,7 @@ func (c *Client) SetTenantQuota(ctx context.Context, q TenantQuota) (*TenantStat
 		return nil, err
 	}
 	var st TenantStatus
-	if err = c.do(ctx, http.MethodPut, "/api/"+APIVersion+"/quota", nil, body, &st); err != nil {
+	if err = c.do(ctx, method, "/api/"+APIVersion+"/quota", nil, body, &st); err != nil {
 		return nil, err
 	}
 	return &st, nil

@@ -34,6 +34,16 @@ func TestTenantBoundaries(t *testing.T) {
 		call(platform, "POST", base+"apply", webManifest, 202)
 		call(platform, "GET", base+"boxes/web", "", 200)
 	}
+	// To make one that exists changes nothing.
+	call(platform, "POST", "tenants/red/quota", `{"boxes":9}`, 409)
+	call(platform, "POST", "tenants/green/quota", `{"boxes":4}`, 200)
+	call(platform, "POST", "tenants/yellow/quota", `{"boxes":-1}`, 400)
+	call(admin, "POST", "tenants/red/quota", `{}`, 403)
+	for name, boxes := range map[string]int64{"red": 1, "green": 4} {
+		if st, err := c.m.Tenant(name); err != nil || st.Quota.Boxes != boxes {
+			t.Errorf("%s: %+v, %v", name, st, err)
+		}
+	}
 	call(admin, "GET", "tenants/red/boxes/web", "", 200)
 	call(admin, "GET", "tenants/blue/boxes/web", "", 403)
 	call(ci, "PATCH", "tenants/red/boxes/web/limits", "{}", 403)
