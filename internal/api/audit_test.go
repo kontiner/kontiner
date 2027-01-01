@@ -109,6 +109,7 @@ func TestAuditHasNoSecretValues(t *testing.T) {
 		{"POST", "/api/v1/monitoring/credentials", map[string]string{}, 201},
 		{"POST", "/api/v1/ingress/credentials", map[string]string{}, 201},
 		{"POST", "/api/v1/portal/identity", map[string]string{}, 200},
+		{"POST", "/api/v1/cargo/identity", map[string]string{}, 200},
 	} {
 		logged.take()
 		code, out := e.do(operator, c.method, c.path, c.body)

@@ -198,9 +198,10 @@ func (s *Server) putSecret(w http.ResponseWriter, r *http.Request, id Identity) 
 		return
 	}
 	// Roll out the workloads using it if it changed (the Secret is saved
-	// whatever happens next).
+	// whatever happens next). With rollout=false the next apply of the Box does,
+	// so that one rollout has new Secrets and a new image.
 	reply := SecretResponse{SecretMetadata: meta, Workloads: s.M.SecretUsers(box, name)}
-	if len(reply.Workloads) > 0 {
+	if len(reply.Workloads) > 0 && r.URL.Query().Get("rollout") != "false" {
 		res, err := s.M.RefreshBox(box, id.Caller())
 		switch {
 		case err != nil:

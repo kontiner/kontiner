@@ -22,7 +22,8 @@ Start with the [Quick start](../README.md#quick-start): install the master, inst
 11. [Go SDK](sdk.md): the public Go client: apply, wait, Box/workload, nodes, operations.
 12. [Plugin kinds](plugin-kinds.md): let a plugin add its own kind of Box member, and watch and report on its objects.
 13. [Kontiner Portal](portal.md): install the web interface, upgrade it, renew its certificate, and restore it.
-14. [Secrets and the Vault plugin](../DESIGN.md#secret-vault-dan-inisialisasi-ala-incus): design of the Secret store and the Vault External Secret Operator.
+14. [Kontiner Cargo](cargo.md): install the service that deploys from GitHub, and update it.
+15. [Secrets and the Vault plugin](../DESIGN.md#secret-vault-dan-inisialisasi-ala-incus): design of the Secret store and the Vault External Secret Operator.
 
 ## MVP target topology
 
