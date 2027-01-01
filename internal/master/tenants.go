@@ -32,7 +32,14 @@ func (q TenantQuota) values() [6]int64 {
 	return [6]int64{q.CPUMillis, q.MemBytes, q.StorageBytes, q.Boxes, q.Instances, q.Operations}
 }
 
-func (m *Master) SetTenantQuota(t string, q TenantQuota) error {
+// SetTenantQuota replaces the quota of a tenant, and makes it if it is missing.
+func (m *Master) SetTenantQuota(t string, q TenantQuota) error { return m.putTenant(t, q, false) }
+
+// CreateTenant makes a tenant. One that exists stays as it is, and gives
+// store.ErrConflict, also if another master makes it at the same time.
+func (m *Master) CreateTenant(t string, q TenantQuota) error { return m.putTenant(t, q, true) }
+
+func (m *Master) putTenant(t string, q TenantQuota, create bool) error {
 	if !tenant.Valid(t) || t == tenant.Default {
 		return errors.New("invalid or reserved tenant")
 	}
@@ -69,9 +76,11 @@ func (m *Master) SetTenantQuota(t string, q TenantQuota) error {
 		}
 	} else if err != nil {
 		return err
+	} else if create {
+		return fmt.Errorf("tenant %s exists already: %w", t, store.ErrConflict)
 	}
 	b, _ := json.Marshal(q)
-	_, err = m.KV.Put(key, b, it.Revision)
+	_, err = m.KV.Put(key, b, it.Revision) // 0: only if there is still none
 	return err
 }
 
