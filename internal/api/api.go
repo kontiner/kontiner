@@ -50,6 +50,7 @@
 //	POST /api/v1/exec/session              operator                   interactive kt exec -i/-t (streams both ways)
 //	POST /api/v1/nodes/{name}/exec-sessions/{id} worker (own node)  join an interactive exec session
 //	POST /api/v1/portal/identity           operator                   certificate of Kontiner Portal, into its Secret
+//	POST /api/v1/cargo/identity            operator                   certificate of Kontiner Cargo, into its Secret
 //	POST /api/v1/monitoring/credentials    operator                   monitoring identity for Prometheus
 //	GET  /metrics, /api/v1/metrics/targets operator, monitoring
 //
@@ -224,6 +225,7 @@ func (s *Server) routes() (*router, error) {
 	mux.HandleFunc("GET /api/v1/ingress/traefik", s.require(s.traefikConfig, ca.RoleIngress, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/ingress/credentials", s.require(s.ingressCredentials, ca.RoleOperator))
 	mux.HandleFunc("POST /api/v1/portal/identity", s.require(s.portalIdentity, ca.RoleOperator))
+	mux.HandleFunc("POST /api/v1/cargo/identity", s.require(s.cargoIdentity, ca.RoleOperator))
 	scrape := s.require(metricsHandler.ServeHTTP, ca.RoleOperator, ca.RoleMonitoring)
 	mux.HandleFunc("GET /metrics", scrape)
 	mux.HandleFunc("GET /api/v1/metrics/targets", scrape)

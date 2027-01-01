@@ -9,7 +9,12 @@ import (
 	"github.com/savana-id/kontiner/sdk"
 )
 
-func TestEnsurePortalIdentity(t *testing.T) {
+func TestEnsureIdentity(t *testing.T) {
+	t.Run("portal", func(t *testing.T) { testEnsureIdentity(t, portalIdentity, (*Master).EnsurePortalIdentity) })
+	t.Run("cargo", func(t *testing.T) { testEnsureIdentity(t, cargoIdentity, (*Master).EnsureCargoIdentity) })
+}
+
+func testEnsureIdentity(t *testing.T, id boxIdentity, ensureID func(*Master, time.Time) (time.Time, bool, error)) {
 	m, err := Bootstrap(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -19,15 +24,15 @@ func TestEnsurePortalIdentity(t *testing.T) {
 	now := time.Now()
 	read := func() []byte {
 		t.Helper()
-		v, err := m.SecretValues(PortalBox, PortalIdentitySecret)
+		v, err := m.SecretValues(id.box, id.secret)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return v["client.crt"]
+		return v[id.certKey]
 	}
 	ensure := func(name string, at time.Time, want bool) {
 		t.Helper()
-		notAfter, issued, err := m.EnsurePortalIdentity(at)
+		notAfter, issued, err := ensureID(m, at)
 		if err != nil || issued != want || !notAfter.Equal(parseCert(read()).NotAfter) {
 			t.Fatalf("%s: issued %v until %v, %v", name, issued, notAfter, err)
 		}
@@ -47,31 +52,31 @@ func TestEnsurePortalIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.PutSecret(PortalBox, PortalIdentitySecret, "", sdk.SecretUpdate{Values: map[string][]byte{"ca.crt": root, "client.crt": c, "client.key": k}}); err != nil {
+		if _, err := m.PutSecret(id.box, id.secret, "", sdk.SecretUpdate{Values: map[string][]byte{"ca.crt": root, id.certKey: c, id.keyKey: k}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	put(m.CA.CertPEM(), "portal-deploy", ca.RoleDeployer)
+	put(m.CA.CertPEM(), "other", id.role)
 	ensure("another identity", now, true)
-	put(m.CA.CertPEM(), PortalIdentity, ca.RoleDeployer)
+	put(m.CA.CertPEM(), id.name, ca.RoleDeployer)
 	ensure("another role", now, true)
-	put([]byte("another CA"), PortalIdentity, ca.RoleOperator)
+	put([]byte("another CA"), id.name, id.role)
 	ensure("another CA", now, true)
-	put(m.CA.CertPEM(), PortalIdentity, ca.RoleOperator)
+	put(m.CA.CertPEM(), id.name, id.role)
 	ensure("made by hand, but good", now, false)
 
 	// Revoked: replaced, but not by one that the same record revokes.
 	cert = read()
-	r, err := RevokeName(m.KV, PortalIdentity, "", time.Now())
+	r, err := RevokeName(m.KV, id.name, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.revocations.loaded = time.Time{}
-	if _, _, err := m.EnsurePortalIdentity(time.Now()); time.Now().Before(r.IssuedFrom()) && (err == nil || !bytes.Equal(read(), cert)) {
+	if _, _, err := ensureID(m, time.Now()); time.Now().Before(r.IssuedFrom()) && (err == nil || !bytes.Equal(read(), cert)) {
 		t.Errorf("stored a revoked certificate: %v", err)
 	}
 	time.Sleep(time.Until(r.IssuedFrom()))
-	if _, _, err := m.EnsurePortalIdentity(time.Now()); err != nil || bytes.Equal(read(), cert) {
+	if _, _, err := ensureID(m, time.Now()); err != nil || bytes.Equal(read(), cert) {
 		t.Errorf("a revoked certificate stayed: %v", err)
 	}
 }

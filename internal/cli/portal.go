@@ -156,7 +156,7 @@ command never gives: see kt setup monitoring --share-prometheus.
 	}
 
 	// Before the Box: its instance starts with the certificate.
-	var cert api.PortalIdentity
+	var cert api.BoxIdentity
 	if err := c.JSON(ctx, "POST", "/api/v1/portal/identity", nil, &cert); err != nil {
 		return apiExit(err, stderr)
 	}

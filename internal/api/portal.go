@@ -7,9 +7,9 @@ import (
 
 // PortalIdentity says which certificate Kontiner Portal has. The certificate
 // and its key are only in the portal's Secret.
-type PortalIdentity struct {
+type BoxIdentity struct {
 	NotAfter time.Time `json:"notAfter"`
-	// Issued: it is new, so the portal's Box must be applied again.
+	// Issued: it is new, so the Box must be applied again.
 	Issued bool `json:"issued"`
 }
 
@@ -21,5 +21,15 @@ func (s *Server) portalIdentity(w http.ResponseWriter, _ *http.Request) {
 		fromError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, PortalIdentity{NotAfter: notAfter, Issued: issued})
+	writeJSON(w, http.StatusOK, BoxIdentity{NotAfter: notAfter, Issued: issued})
+}
+
+// cargoIdentity is the same for Kontiner Cargo, with a platform identity.
+func (s *Server) cargoIdentity(w http.ResponseWriter, _ *http.Request) {
+	notAfter, issued, err := s.M.EnsureCargoIdentity(s.now())
+	if err != nil {
+		fromError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, BoxIdentity{NotAfter: notAfter, Issued: issued})
 }
