@@ -411,3 +411,39 @@ func TestUDPServiceManifest(t *testing.T) {
 		"---\n" + head + "kind: Ingress\nmetadata: {name: i}\nspec: {host: a.example, path: /, service: a}\n"
 	expectProblem(t, "ingress", in, "which an Ingress cannot route")
 }
+
+func TestIngressLimits(t *testing.T) {
+	doc := func(limits string) string {
+		return box("    - {kind: Workload, name: web}\n    - {kind: Service, name: web}\n    - {kind: Ingress, name: web}\n") + workload("web", "") +
+			"---\n" + head + "kind: Service\nmetadata: {name: web}\nspec: {workload: web, protocol: http, port: 80, targetPort: 8080}\n" +
+			"---\n" + head + "kind: Ingress\nmetadata: {name: web}\nspec: {host: web.lab.example, path: /, service: web, tlsRef: web-tls, limits: " + limits + "}\n"
+	}
+	for limits, want := range map[string]IngressLimits{
+		"{requestsPerSecond: 20, burst: 100, requestsAtOnce: 50}": {20, 100, 50},
+		"{requestsPerSecond: 1}":                                  {RequestsPerSecond: 1},
+		"{requestsAtOnce: 1000000}":                               {RequestsAtOnce: 1000000},
+	} {
+		b, err := Parse(strings.NewReader(doc(limits)))
+		if err != nil || b.Ingresses[0].Spec.Limits == nil || *b.Ingresses[0].Spec.Limits != want {
+			t.Errorf("%s: %v", limits, err)
+			continue
+		}
+		out, err := Render(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := Parse(strings.NewReader(string(out))); err != nil || *again.Ingresses[0].Spec.Limits != want {
+			t.Errorf("%s: rendered as %s, %v", limits, out, err)
+		}
+	}
+	for limits, want := range map[string]string{
+		"{}":                                "needs requestsPerSecond or requestsAtOnce",
+		"{burst: 5}":                        "burst needs requestsPerSecond",
+		"{requestsPerSecond: -1}":           "limits.requestsPerSecond must be",
+		"{requestsAtOnce: 1000001}":         "limits.requestsAtOnce must be",
+		"{requestsPerMinute: 5}":            "requestsPerMinute not found",
+		"{requestsPerSecond: 5, burst: -1}": "limits.burst must be",
+	} {
+		expectProblem(t, limits, doc(limits), want)
+	}
+}
