@@ -13,6 +13,7 @@ const everything = `apiVersion: kontiner.io/v1alpha1
 kind: Box
 metadata: {name: shop}
 spec:
+  networkGroup: shop
   members:
     - {kind: Service, name: web}
     - {kind: Workload, name: web}

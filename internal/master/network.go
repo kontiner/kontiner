@@ -14,6 +14,7 @@ import (
 	"github.com/savana-id/kontiner/internal/manifest"
 	"github.com/savana-id/kontiner/internal/podnet"
 	"github.com/savana-id/kontiner/internal/store"
+	"github.com/savana-id/kontiner/internal/tenant"
 )
 
 // The instance network: the master splits the cluster range into one /24
@@ -188,18 +189,35 @@ func (m *Master) NetworkPlan(node string) (podnet.Plan, error) {
 }
 
 // sharedServices lists the Services with protocol udp, or the others, that are
-// shared with other Boxes, and their
+// shared with other Boxes, by name or by their network group, and their
 // instances: running ones for the firewall (a starting replica is let
 // through before it is ready, as within its own Box), ready ones for DNS.
 func sharedServices(s snapshot, udp bool) []podnet.SharedService {
 	var out []podnet.SharedService
+	groups := map[string][]string{} // the Boxes, by tenant and group
+	key := func(rec BoxRecord) string { return tenant.Owner(rec.Name) + "/" + rec.Bundle.NetworkGroup }
+	for _, rec := range s.boxes {
+		if rec.Bundle.NetworkGroup != "" {
+			groups[key(rec)] = append(groups[key(rec)], rec.Name)
+		}
+	}
 	for _, rec := range s.boxes {
 		for _, sv := range rec.Bundle.Services {
-			if len(sv.Spec.ShareWith) == 0 || udp != (sv.Spec.Protocol == manifest.ProtocolUDP) || sv.Spec.Type == manifest.ServiceTypeHostPort {
+			clients := slices.Clone(sv.Spec.ShareWith)
+			if !slices.Contains(clients, podnet.AllBoxes) {
+				for _, b := range groups[key(rec)] {
+					if b != rec.Name {
+						clients = append(clients, b)
+					}
+				}
+			}
+			slices.Sort(clients)
+			clients = slices.Compact(clients)
+			if len(clients) == 0 || udp != (sv.Spec.Protocol == manifest.ProtocolUDP) || sv.Spec.Type == manifest.ServiceTypeHostPort {
 				continue
 			}
 			sh := podnet.SharedService{Box: rec.Name, Service: sv.Name, Port: sv.Spec.TargetPort,
-				Clients: slices.Sorted(slices.Values(sv.Spec.ShareWith)), Addresses: []string{}, Ready: []string{}}
+				Clients: clients, Addresses: []string{}, Ready: []string{}}
 			for _, a := range s.all {
 				if a.Box != rec.Name || a.Workload != sv.Spec.Workload {
 					continue

@@ -170,3 +170,28 @@ func TestTenantWriter(t *testing.T) {
 		t.Error(seen)
 	}
 }
+
+// Who may use only some Boxes cannot join a group: its other Boxes do not agree to it.
+func TestNetworkGroupOfAScopedDeployer(t *testing.T) {
+	c := newRouteCaller(t)
+	all, ci := c.cert(ca.RoleDeployer), c.cert(ca.RoleDeployer, "web", "new")
+	apply := func(cert *x509.Certificate, query, doc string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/v1/apply"+query, strings.NewReader(doc))
+		r.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert, c.m.CA.Cert}}}
+		w := httptest.NewRecorder()
+		c.h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%d %s, want %d", w.Code, w.Body.String(), want)
+		}
+	}
+	in := func(group string) string {
+		return strings.Replace(webManifest, "spec: {members", "spec: {networkGroup: "+group+", members", 1)
+	}
+	apply(ci, "?dryRun=true", in("shop"), 403)
+	apply(ci, "", in("shop"), 403)
+	apply(all, "", in("shop"), 202)
+	apply(ci, "?dryRun=true", in("shop"), 200)
+	apply(ci, "?dryRun=true", in("other"), 403)
+	apply(ci, "?dryRun=true", webManifest, 200)
+}

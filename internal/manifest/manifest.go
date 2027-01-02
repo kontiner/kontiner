@@ -79,9 +79,12 @@ const MinVolumeSize = 16 << 20
 
 // BoxSpec lists the Box's members.
 type BoxSpec struct {
-	Labels    map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
-	Members   []Member          `yaml:"members" json:"members"`
-	APIAccess *APIAccess        `yaml:"apiAccess,omitempty" json:"apiAccess,omitempty"`
+	Labels map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	// NetworkGroup lets the Boxes of a tenant with the same one reach each
+	// other's Services at SERVICE.BOX, without shareWith.
+	NetworkGroup string     `yaml:"networkGroup,omitempty" json:"networkGroup,omitempty"`
+	Members      []Member   `yaml:"members" json:"members"`
+	APIAccess    *APIAccess `yaml:"apiAccess,omitempty" json:"apiAccess,omitempty"`
 }
 
 // APIAccess grants an in-cluster Box identity access to a single target Box.
@@ -647,6 +650,7 @@ type Named[T any] struct {
 type Bundle struct {
 	Labels          map[string]string           `yaml:"labels,omitempty" json:"labels,omitempty"`
 	Box             string                      `json:"box"`
+	NetworkGroup    string                      `json:"networkGroup,omitempty"`
 	APIAccess       *APIAccess                  `json:"apiAccess,omitempty"`
 	Members         []Member                    `json:"members"`
 	Volumes         []string                    `json:"volumes,omitempty"`
@@ -837,7 +841,7 @@ func Parse(r io.Reader) (*Bundle, error) {
 					}
 				}
 				b.Labels = s.Labels
-				b.APIAccess = s.APIAccess
+				b.APIAccess, b.NetworkGroup = s.APIAccess, s.NetworkGroup
 				box = b
 			}
 		case "Workload":
@@ -918,6 +922,9 @@ func validate(b *Bundle, p *problems) {
 		if err := cluster.ValidateLabel(k, b.Labels[k]); err != nil {
 			p.add(where, "labels: %v", err)
 		}
+	}
+	if b.NetworkGroup != "" && !ValidName(b.NetworkGroup) {
+		p.add(where, "networkGroup %q must be a name of lowercase letters, digits, and hyphens", b.NetworkGroup)
 	}
 	if a := b.APIAccess; a != nil {
 		switch a.Scope {

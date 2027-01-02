@@ -66,6 +66,19 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request, id Identity) {
 		return
 	}
 	b = b.WithoutDefaultScaling()
+	// The other Boxes of a group do not agree to a new one, as they do with
+	// shareWith, so who may use only some Boxes cannot join one.
+	if b.NetworkGroup != "" && id.Role == ca.RoleDeployer && id.Boxes != nil {
+		rec, err := s.M.GetBox(b.Box)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			fromError(w, err)
+			return
+		}
+		if err != nil || rec.Bundle.NetworkGroup != b.NetworkGroup {
+			writeErr(w, http.StatusForbidden, CodeForbidden, "this identity may use only some Boxes, so it cannot put one into a networkGroup")
+			return
+		}
+	}
 	if a := b.APIAccess; a != nil && (id.Role != ca.RoleOperator || !master.PluginBox(b.Box) ||
 		a.Scope == manifest.ScopeSecretsWrite && master.SystemBox(a.Boxes[0])) {
 		writeErr(w, http.StatusForbidden, CodeForbidden, "only operators can grant API access, only to a plugin Box, and never to a system target")
