@@ -91,6 +91,12 @@ type InstanceStatus struct {
 	// WorkingSetBytes is nil from an older worker.
 	WorkingSetBytes *uint64 `json:"workingSetBytes,omitempty"`
 	Throttled       float64 `json:"throttled,omitempty"`
+	// ReceivedBytes, SentBytes, and StorageBytes are as in InstanceUsage. A
+	// worker sends them only to a master that asks for them
+	// (AssignmentList.InstanceUsage): an older one refuses unknown fields.
+	ReceivedBytes *uint64 `json:"receivedBytes,omitempty"`
+	SentBytes     *uint64 `json:"sentBytes,omitempty"`
+	StorageBytes  *uint64 `json:"storageBytes,omitempty"`
 }
 
 // Rejected names a reported instance the master does not accept.

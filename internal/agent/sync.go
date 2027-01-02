@@ -73,6 +73,15 @@ type WorkingSetSource interface {
 	WorkingSet(instanceID string) (bytes uint64, throttled float64, ok bool)
 }
 
+// TrafficSource reports the network and storage use of an instance. A CPUSource
+// that also implements it adds that to the reports, if the master takes it.
+type TrafficSource interface {
+	// Traffic is what the instance received and sent since it started.
+	Traffic(instanceID string) (received, sent uint64, ok bool)
+	// StorageBytes is what counts towards the instance's storage limit.
+	StorageBytes(instanceID string) (bytes uint64, ok bool)
+}
+
 // MasterAPI is the part of the master API the sync loop uses (Master
 // implements it over mTLS).
 type MasterAPI interface {
@@ -156,6 +165,8 @@ type Syncer struct {
 	nodeUsage, volumeUsage bool
 	// selfStop: it takes what Guard reports.
 	selfStop bool
+	// instanceUsage: it takes what TrafficSource reports.
+	instanceUsage bool
 }
 
 // Run syncs every Interval, and soon after a change on the master or in a
@@ -314,6 +325,7 @@ func (s *Syncer) Sync(ctx context.Context) error {
 	}
 	s.epoch, s.cpEpoch, s.listed = list.FenceEpoch, list.ControlPlaneEpoch, true
 	s.nodeUsage, s.volumeUsage, s.selfStop = list.NodeUsage, list.VolumeUsage, list.SelfStop
+	s.instanceUsage = list.InstanceUsage
 	s.Guard.Update(list.Guard, list.Items, list.Watch, list.Standby)
 	if s.Ship != nil {
 		s.Ship.Update(list)
@@ -488,6 +500,14 @@ func (s *Syncer) statuses(items []master.Assignment) []master.InstanceStatus {
 		if src, ok := s.CPU.(WorkingSetSource); ok && live[a.InstanceID] {
 			if b, throttled, ok := src.WorkingSet(a.InstanceID); ok {
 				r.WorkingSetBytes, r.Throttled = &b, throttled
+			}
+		}
+		if src, ok := s.CPU.(TrafficSource); ok && s.instanceUsage && live[a.InstanceID] {
+			if received, sent, ok := src.Traffic(a.InstanceID); ok {
+				r.ReceivedBytes, r.SentBytes = &received, &sent
+			}
+			if b, ok := src.StorageBytes(a.InstanceID); ok {
+				r.StorageBytes = &b
 			}
 		}
 		out = append(out, r)

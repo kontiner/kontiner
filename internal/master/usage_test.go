@@ -20,7 +20,12 @@ func TestInstanceUsage(t *testing.T) {
 		change func(*Assignment)
 		want   string
 	}{
-		"used":              {func(*Assignment) {}, `{"cpuCores":0.25,"memoryBytes":67108864,` + fresh},
+		"used": {func(*Assignment) {}, `{"cpuCores":0.25,"memoryBytes":67108864,` + fresh},
+		"network and storage": {func(a *Assignment) {
+			_, a.Status.ReceivedBytes = ptr(0, 1)
+			_, a.Status.SentBytes = ptr(0, 2)
+			_, a.Status.StorageBytes = ptr(0, 0)
+		}, `{"cpuCores":0.25,"memoryBytes":67108864,"receivedBytes":1,"sentBytes":2,"storageBytes":0,` + fresh},
 		"uses nothing":      {func(a *Assignment) { a.Status.CPUCores, a.Status.MemoryBytes = noCPU, noMem }, `{"cpuCores":0,"memoryBytes":0,` + fresh},
 		"no CPU rate yet":   {func(a *Assignment) { a.Status.CPUCores = nil }, `{"memoryBytes":67108864,` + fresh},
 		"not measured":      {func(a *Assignment) { a.Status.CPUCores, a.Status.MemoryBytes = nil, nil }, `{` + fresh},

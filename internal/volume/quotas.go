@@ -137,6 +137,22 @@ func (q *Quotas) Create(ctx context.Context, dest string) error {
 	return q.run(ctx, "subvolume", "create", dest)
 }
 
+// Measure returns what the subvolume at path holds, and its limit.
+func (q *Quotas) Measure(path string) (used, limit uint64, err error) {
+	dir, id, err := q.groups(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	u, err := readQgroup(dir, id)
+	if err != nil {
+		return 0, 0, err
+	}
+	if u.UsedBytes == nil || u.LimitBytes == nil {
+		return 0, 0, ErrNoUsage
+	}
+	return *u.UsedBytes, *u.LimitBytes, nil
+}
+
 // Destroy deletes the subvolume at dest, and reports false when there is none.
 func (q *Quotas) Destroy(ctx context.Context, dest string) (bool, error) {
 	find := q.Subvolume

@@ -40,10 +40,19 @@ func TestQuotas(t *testing.T) {
 		}
 	}
 	kernel("0x1", "1073741824")
+	if err := os.WriteFile(filepath.Join(group, "referenced"), []byte("4096\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if used, limit, err := q.Measure("/v"); used != 4096 || limit != 1<<30 || err != nil {
+		t.Errorf("measured %d of %d, %v", used, limit, err)
+	}
 	steps("the same", 1<<30)
 	steps("grown", 2<<30, "qgroup limit 2147483648 /v")
 	steps("removed", 0, "qgroup limit none /v")
 	kernel("0x0", "0")
+	if _, _, err := q.Measure("/v"); !errors.Is(err, ErrNoUsage) {
+		t.Errorf("measured without a limit: %v", err)
+	}
 	steps("still none", 0)
 	steps("limited again", 1<<30, "qgroup limit 1073741824 /v")
 

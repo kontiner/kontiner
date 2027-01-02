@@ -63,6 +63,9 @@ type AssignmentList struct {
 	NodeUsage bool `json:"nodeUsage,omitempty"`
 	// VolumeUsage says that it takes StatusReport.VolumeUsage.
 	VolumeUsage bool `json:"volumeUsage,omitempty"`
+	// InstanceUsage says that it takes the network and storage use in
+	// InstanceReport.
+	InstanceUsage bool `json:"instanceUsage,omitempty"`
 }
 
 // LogSink is the Loki the workers ship logs to: the monitoring Box's Loki
@@ -143,7 +146,7 @@ func (s *Server) nodeAssignments(w http.ResponseWriter, r *http.Request, id Iden
 		return
 	}
 	list := AssignmentList{FenceEpoch: epoch, ControlPlaneEpoch: s.controlPlaneEpoch(), Items: items, Volumes: vols, Network: &plan, RestoreHold: held,
-		MasterVersion: s.M.Version, AgentVersion: node.AgentVersion, NodeUsage: true, VolumeUsage: true}
+		MasterVersion: s.M.Version, AgentVersion: node.AgentVersion, NodeUsage: true, VolumeUsage: true, InstanceUsage: true}
 	list.ReportVolumeIDs = true
 	if !held {
 		list.DeleteVolumes, err = s.M.VolumeDeletions(id.Name)
