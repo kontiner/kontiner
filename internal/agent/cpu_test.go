@@ -83,3 +83,27 @@ func TestStatusesReportMemory(t *testing.T) {
 		t.Errorf("memory reports: a=%v c=%v", got["a"], got["c"])
 	}
 }
+
+func (f *fakeCPUMem) Traffic(id string) (uint64, uint64, bool) {
+	b, ok := f.mem[id]
+	return b * 2, b * 3, ok
+}
+
+func (f *fakeCPUMem) StorageBytes(id string) (uint64, bool) { return 7, f.mem[id] != 0 }
+
+// An older master refuses these fields, so they wait until it asks for them.
+func TestStatusesReportTraffic(t *testing.T) {
+	ex := newFakeExec()
+	a := master.Assignment{Assignment: cluster.Assignment{InstanceID: "a"}}
+	if err := ex.Start(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	s := &Syncer{Exec: ex, CPU: &fakeCPUMem{mem: map[string]uint64{"a": 100}}}
+	if st := s.statuses([]master.Assignment{a})[0]; st.ReceivedBytes != nil || st.SentBytes != nil || st.StorageBytes != nil {
+		t.Errorf("an older master gets %+v", st)
+	}
+	s.instanceUsage = true
+	if st := s.statuses([]master.Assignment{a})[0]; st.ReceivedBytes == nil || *st.ReceivedBytes != 200 || *st.SentBytes != 300 || *st.StorageBytes != 7 {
+		t.Errorf("got %+v", st)
+	}
+}

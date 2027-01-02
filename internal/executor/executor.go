@@ -100,6 +100,9 @@ type Config struct {
 	// CgroupRoot is where the cgroup v2 hierarchy is mounted (default
 	// /sys/fs/cgroup); CPU sampling reads CgroupRoot/CgroupParent/<id>.
 	CgroupRoot string
+	// NetRoot has the counters of the network interfaces (default
+	// /sys/class/net).
+	NetRoot string
 	// Net, when set, gives every instance an internal IP on the worker's
 	// bridge; nil leaves instances with only loopback.
 	Net        Network
@@ -186,6 +189,9 @@ func New(cfg Config) *Executor {
 	if cfg.CgroupRoot == "" {
 		cfg.CgroupRoot = "/sys/fs/cgroup"
 	}
+	if cfg.NetRoot == "" {
+		cfg.NetRoot = "/sys/class/net"
+	}
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
@@ -223,6 +229,41 @@ func (e *Executor) WorkingSet(id string) (bytes uint64, throttled float64, ok bo
 	defer e.memMu.Unlock()
 	u, ok := e.mem[id]
 	return u.WorkingSet(), u.Throttled, ok
+}
+
+// Traffic implements agent.TrafficSource from the host end of the instance's
+// veth pair, which receives what the instance sends.
+func (e *Executor) Traffic(id string) (received, sent uint64, ok bool) {
+	if e.cfg.Net == nil {
+		return 0, 0, false
+	}
+	read := func(name string) (uint64, error) {
+		b, err := os.ReadFile(filepath.Join(e.cfg.NetRoot, podnet.VethName(id), "statistics", name))
+		if err != nil {
+			return 0, err
+		}
+		return strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	}
+	received, err1 := read("tx_bytes")
+	sent, err2 := read("rx_bytes")
+	return received, sent, err1 == nil && err2 == nil
+}
+
+// StorageBytes implements agent.TrafficSource: what the instance added to its
+// rootfs, by the quota that PrepareLimited set.
+func (e *Executor) StorageBytes(id string) (uint64, bool) {
+	e.mu.Lock()
+	in := e.inst[id]
+	e.mu.Unlock()
+	if in == nil {
+		return 0, false
+	}
+	res, err := limits(in.a)
+	if err != nil || res.storage <= 0 {
+		return 0, false
+	}
+	n, err := e.cfg.RootFS.Added(filepath.Join(e.dir(id), "rootfs"), res.storage)
+	return n, err == nil
 }
 
 // Retain implements agent.CPUSource.

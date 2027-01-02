@@ -48,6 +48,8 @@ type Limiter interface {
 	Create(ctx context.Context, dest string) error
 	// Limit caps what the directory holds.
 	Limit(ctx context.Context, dest string, bytes int64) error
+	// Measure returns what the directory holds, and its cap.
+	Measure(dest string) (used, limit uint64, err error)
 	// Destroy removes it; it reports false for a directory that Create did
 	// not make.
 	Destroy(ctx context.Context, dest string) (bool, error)
@@ -76,6 +78,23 @@ func (r RootFS) PrepareLimited(ctx context.Context, dig Digest, dest string, byt
 		return err
 	}
 	return r.Limiter.Limit(ctx, dest, used+bytes)
+}
+
+// Added returns about what an instance added to the rootfs that PrepareLimited
+// made at dest with the same bytes. The image itself is measured roughly there,
+// so this can be a little off, but it reaches bytes when nothing more fits.
+func (r RootFS) Added(dest string, bytes int64) (uint64, error) {
+	if r.Limiter == nil {
+		return 0, ErrNoLimiter
+	}
+	used, limit, err := r.Limiter.Measure(dest)
+	if err != nil {
+		return 0, err
+	}
+	if left := limit - min(used, limit); left < uint64(bytes) {
+		return uint64(bytes) - left, nil
+	}
+	return 0, nil
 }
 
 // treeSize is about what a tree takes: its blocks, and some room for the
