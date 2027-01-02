@@ -394,6 +394,51 @@ func TestNetworkPlanSharedService(t *testing.T) {
 	}
 }
 
+// The Boxes of a network group reach each other's Services, also those that come later.
+func TestNetworkGroup(t *testing.T) {
+	l := newLab(t, node("a", 8000))
+	in := func(box, group, shareWith string) {
+		t.Helper()
+		doc := strings.Replace(dataBox(shareWith), "metadata: {name: data}", "metadata: {name: "+box+"}", 1)
+		if group != "" {
+			doc = strings.Replace(doc, "spec: {members:", "spec: {networkGroup: "+group+", members:", 1)
+		}
+		l.succeed(doc)
+	}
+	want := func(want map[string][]string) {
+		t.Helper()
+		p, err := l.m.NetworkPlan("a")
+		if err != nil || p.Validate() != nil {
+			t.Fatal(err, p.Validate())
+		}
+		got := map[string][]string{}
+		for _, sh := range p.Shared {
+			got[sh.Box] = sh.Clients
+			if len(sh.Ready) != 1 {
+				t.Errorf("%s: ready %v", sh.Box, sh.Ready)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("clients %v, want %v", got, want)
+		}
+	}
+	if err := l.m.SetTenantQuota("red", TenantQuota{}); err != nil {
+		t.Fatal(err)
+	}
+	in("api", "shop", "")
+	in("alone", "", "")
+	want(map[string][]string{})
+	in("web", "shop", ", shareWith: [blog, api]")
+	want(map[string][]string{"api": {"web"}, "web": {"api", "blog"}})
+	in("blog", "blog", "")
+	in("ktn-red--web", "shop", "") // another tenant
+	in("db", "shop", `, shareWith: ["*"]`)
+	want(map[string][]string{"api": {"db", "web"}, "web": {"api", "blog", "db"}, "db": {"*"}})
+	in("ktn-red--api", "shop", "")
+	in("web", "", "") // leaves
+	want(map[string][]string{"api": {"db"}, "db": {"*"}, "ktn-red--api": {"ktn-red--web"}, "ktn-red--web": {"ktn-red--api"}})
+}
+
 // During a rolling update the NodePort keeps sending to the old instances,
 // on the port of their own revision, while new ones take over.
 func TestNodePortServesThroughUpdate(t *testing.T) {

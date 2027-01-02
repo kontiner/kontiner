@@ -447,3 +447,17 @@ func TestIngressLimits(t *testing.T) {
 		expectProblem(t, limits, doc(limits), want)
 	}
 }
+
+func TestNetworkGroup(t *testing.T) {
+	doc := func(group string) string {
+		return strings.Replace(everything, "networkGroup: shop", "networkGroup: "+group, 1)
+	}
+	if b := parse(t, doc("shop-production")); b.NetworkGroup != "shop-production" {
+		t.Errorf("got %q", b.NetworkGroup)
+	}
+	for _, bad := range []string{"Shop", "'*'", "a.b", "-a", strings.Repeat("a", 64)} {
+		if _, err := Parse(strings.NewReader(doc(bad))); err == nil || !strings.Contains(err.Error(), "networkGroup") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

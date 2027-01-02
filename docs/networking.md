@@ -128,6 +128,29 @@ Shared Services are a network exception, not a security boundary inside the data
 
 `shareWith` is a separate field, not a Service `type`, so it combines with any type. The default type with `shareWith` is reachable from other Boxes, on any worker, but never from outside the cluster. `type: NodePort` with `shareWith` is public on the workers' addresses and also reachable by the named Boxes over the instance network.
 
+### Network groups
+
+Boxes that belong together, such as the parts of one project, can reach each other without a list in each of them. Give them the same `networkGroup`:
+
+```yaml
+apiVersion: kontiner.io/v1alpha1
+kind: Box
+metadata:
+  name: shop-api
+spec:
+  networkGroup: shop
+  members:
+    - { kind: Workload, name: api }
+    - { kind: Service, name: api }
+```
+
+Every Box with `networkGroup: shop` can now connect to `api.shop-api.kontiner.internal` on the `targetPort`. It works like `shareWith` in every other way: only Services open up, and changes apply within seconds, without restarts.
+
+- **A new Box joins by itself.** The Boxes that are already in the group stay as they are.
+- **Within one tenant.** The same name in another tenant is another group.
+- **Everyone in the group trusts each other.** Joining opens the Services of the Box to the group, and those of the group to the Box. A deployer that may use only some Boxes cannot put one into a group, but can apply one that is in it.
+- `shareWith` still adds Boxes from outside the group.
+
 ### Adding a Service to a shared Box
 
 A Box is applied as a whole: the manifest lists every member, and `kt apply` removes the members it does not list. To add a Service to a shared Box such as `global`, edit the Box's full manifest, add the new members to `spec.members` and their documents below, and apply the whole file again. Applying a file with only the new Service would remove the Box's other members.

@@ -169,6 +169,9 @@ func bundleChanges(old, now *manifest.Bundle) []RevisionChange {
 	if !reflect.DeepEqual(old.APIAccess, now.APIAccess) {
 		out = append(out, RevisionChange{Kind: "Box", Name: now.Box, Change: "changed", Fields: []FieldChange{{Name: "apiAccess"}}})
 	}
+	if old.NetworkGroup != now.NetworkGroup {
+		out = append(out, RevisionChange{Kind: "Box", Name: now.Box, Change: "changed", Fields: []FieldChange{{Name: "networkGroup"}}})
+	}
 	out = append(out, specChanges("Workload", old.Workloads, now.Workloads)...)
 	out = append(out, specChanges("CronJob", old.CronJobs, now.CronJobs)...)
 	out = append(out, specChanges("Service", old.Services, now.Services)...)
